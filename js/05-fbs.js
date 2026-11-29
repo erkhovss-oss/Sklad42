@@ -2214,6 +2214,7 @@ async function checkFbsAssemblyCancellation(order){
   return handleFbsAssemblyCancellation(order,data,error);
 }
 const assemblingInFlight = new Set();   // заказы, которые прямо сейчас отправляются на сборку (защита от повторного списания остатка)
+const fbsWbRetryUntil = new Map();
 // Откат списания, если WB заказ не принял: возвращаем остаток и убираем начисление за отгрузку
 function undoAssembleDeduction(inv, order, ddsCreated){
   try{
@@ -2260,25 +2261,27 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
       throw new Error(await extractEdgeFunctionError(res.data,res.error));
     }
     order.stockDeducted = true;
-    await loadInventory();
   } catch(e) {
     assemblingInFlight.delete(order.orderId);
     toast('Списание не подтверждено: '+(e.message||e)+'. Повторите сборку; остаток не возвращается автоматически.');
     return;
   }
   assemblingOrder = null;
-  toast(`Заказ №${order.orderId} отправлен на сборку`);
+  toast(`Отправляем заказ №${order.orderId} на сборку…`);
   renderFbsBody();
 
   // WB иногда отвечает 429 «Too Many Requests» (лимит запросов) — это не отказ по заказу: ждём и повторяем до 4 раз, без автоматического возврата товара
   const invokeAssemble = async ()=>{
     let res = null;
     for(let attempt=0; attempt<4; attempt++){
+      const remaining = (fbsWbRetryUntil.get(order.clientId)||0)-Date.now();
+      if(remaining>30000) return res || {data:{error:'WB ограничил частоту запросов. Повторите отправку позже'},error:null};
+      if(remaining>0) await new Promise(r=>setTimeout(r,remaining+Math.random()*500));
       res = await sb.functions.invoke('wb-orders-ts', { body: { clientId: order.clientId, action:'assemble', orderId: order.orderId, kizCode } });
       if(!(res.error || (res.data && res.data.error))) return res;
       const m = await extractEdgeFunctionError(res.data, res.error);
       // WB не принимает заказы юрлиц (B2B) в общую поставку — кладём их в отдельную поставку «Юрлица»
-      if(/FailedToAddSupplyOrder|истёк срок сборки/i.test(String(m))){
+      if(order.isB2b!==false && /FailedToAddSupplyOrder/i.test(String(m))){
         // заказы юрлиц кладём в отдельную поставку строго по одному (очередь) и с повтором при лимите запросов WB
         const prev = window.__b2bQueue || Promise.resolve();
         let release; window.__b2bQueue = new Promise(r=>{ release = r; });
@@ -2309,7 +2312,12 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
         return { data:null, error:{ message: `не удалось добавить в отдельную поставку «Юрлица»: ${lastB2bErr||'неизвестная ошибка'}` } };
       }
       if(!/429|Too Many Requests|rate limit/i.test(String(m))) return res;
-      await new Promise(r=>setTimeout(r, 2500 + attempt*2500 + Math.random()*1000));
+      let details = res.data;
+      if(res.error?.context){
+        try{ details = await res.error.context.clone().json(); }catch{}
+      }
+      const waitMs = Math.max(2500 + attempt*2500, (Number(details?.retryAfterSeconds)||0)*1000);
+      fbsWbRetryUntil.set(order.clientId,Math.max(fbsWbRetryUntil.get(order.clientId)||0,Date.now()+waitMs));
     }
     return res;
   };
@@ -2346,6 +2354,7 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
     order.wbSupplyId = data.wbSupplyId;
     order.kizCode = kizCode;
     order.kizStatus = data.kizStatus || null;
+    if(!data.kizStatus) toast(`Заказ №${order.orderId} на сборке`);
     if(data.kizStatus === 'attached') toast(`Заказ №${order.orderId}: КИЗ прикреплён и подтверждён у WB ✅`);
     else if(data.kizStatus === 'pending'){ toast(`Заказ №${order.orderId}: КИЗ отправлен, WB ещё проверяет — можно продолжать ⏳`); watchPendingKiz(order); }
     else if(data.kizStatus === 'verify_failed') toast(`Заказ №${order.orderId}: собран, но КИЗ WB не подтвердил — ${data.warning||'проверьте вручную'} ⚠`);
@@ -2356,7 +2365,7 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
     assemblingInFlight.delete(order.orderId);
     toast(`Сборка заказа №${order.orderId}: ${e.message||e}. Товар остаётся заблокированным`);
     renderFbsBody();
-  });
+  }).finally(()=>loadInventory().catch(console.error));
 }
 async function cancelFbsOrder(orderId){
   const order = fbsOrders.find(o=>o.orderId===orderId);
