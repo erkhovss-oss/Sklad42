@@ -1329,6 +1329,28 @@ function wizardOrderDone(order){
   const pi = findLocalProductInfo(order);
   openOrderSearch(`✓ Заказ №${order.orderId} · ${pi.name||order.name||order.article}${order.size?' · '+order.size:''} — готово. Сканируйте следующий`);
 }
+function fbsBarcodeMatchesOrder(order, code){
+  const scanned = normalizeInventoryBarcode(code);
+  if(!scanned) return false;
+  const expected = normalizeInventoryBarcode(order.barcode);
+  if(!expected || scanned===expected) return true;
+  if(!order.clientName) return false;
+
+  const expectedProducts = new Set(), scannedProducts = new Set();
+  const addProduct = (barcode, sku, size)=>{
+    const normalized = normalizeInventoryBarcode(barcode);
+    if(normalized!==expected && normalized!==scanned) return;
+    const products = normalized===expected ? expectedProducts : scannedProducts;
+    products.add(JSON.stringify([sku,wbSizeKey(size)]));
+  };
+  for(const item of inventory){
+    if(item.client===order.clientName) addProduct(item.barcode,item.sku,item.size);
+  }
+  for(const extra of inventoryBarcodes){
+    if(extra.clientName===order.clientName) addProduct(extra.barcode,extra.sku,extra.size);
+  }
+  return expectedProducts.size===1 && scannedProducts.size===1 && scannedProducts.has(expectedProducts.values().next().value);
+}
 // ШК подтверждён (отсканирован или найдено по нему): если нужен КИЗ — просим его, иначе заказ готов
 function wizardBarcodeConfirmed(order){
   playBeep('ok');
@@ -1674,7 +1696,7 @@ function renderAssemblyModeStepContent(order, requiresKiz){
     bcInput.value='';
     if(!code) return;
     if(code===NEXT_ORDER_QR_CODE){ wizardNextOrder(); return; }
-    if(order.barcode && code!==order.barcode){
+    if(!fbsBarcodeMatchesOrder(order,code)){
       playBeep('error');
       toast('Штрихкод не совпадает с товаром этого заказа');
       return;
