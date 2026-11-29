@@ -49,15 +49,25 @@ const assemblyErrors = [];
 const assemblyCalls = [];
 let cancelOnAssemble = false;
 let failB2b = false;
+let throttleOnce = false;
+let clock = 0;
+const waitTimes = [];
 const canceledResponse = () => ({error:{context:Response.json({code:'ORDER_CANCELED',
   error:'Заказ отменён в WB',supplierStatus:'new',wbStatus:'declined_by_client'},{status:409})}});
 const assembly = vm.createContext({fbsOrders:[{...canceledOrder},shortageOrder],fbsSelectedOrders:[1,2],
   assemblingOrder:null,clients:[],window:{},loadInventory:async()=>{},renderFbsBody(){},
+  Date:{now:()=>clock},Math:{random:()=>0,max:Math.max,min:Math.min},
+  setTimeout:(resume,delay)=>{waitTimes.push(delay);clock+=delay;resume();},
   document:{getElementById:()=>({value:''})},setFbsView(){ throw Error('Неожиданное переключение вкладки'); },
   findInventoryItem:()=>({sku:'A'}),toast:msg=>assemblyErrors.push(msg),
   sb:{functions:{invoke:async(slug,{body})=>{
     assemblyCalls.push(body.action);
     if(body.orderId===2) return {data:{error:'Недостаточно товара'}};
+    if(body.orderId===3 && body.action==='assemble'){
+      if(!throttleOnce) return {data:{ok:true,wbSupplyId:'test-supply'}};
+      throttleOnce=false;
+      return {error:{context:Response.json({error:'WB 429',retryAfterSeconds:9},{status:429})}};
+    }
     if(failB2b && body.action==='assemble') return {data:{error:'FailedToAddSupplyOrder'}};
     if(failB2b && slug==='wb-b2b-supply-ts') return {data:{error:'Заказ закрыт'}};
     return cancelOnAssemble && body.action==='deduct_fbs' ? {data:{ok:true}} : canceledResponse();
@@ -81,6 +91,17 @@ canceledOrder.wbStatus = null;
 await assembly.finishAssembleOrder(canceledOrder,null,true);
 assert.equal(assembly.fbsTabOf(canceledOrder),'cancel');
 assert.deepEqual(assemblyCalls.slice(-4),['deduct_fbs','assemble','add_order','check_order_cancellation']);
+canceledOrder.wbStatus = null;
+canceledOrder.isB2b = false;
+await assembly.finishAssembleOrder(canceledOrder,null,true);
+assert.deepEqual(assemblyCalls.slice(-2),['deduct_fbs','assemble']);
+const retryOrder={orderId:3,clientId:'c',supplierStatus:'new',isB2b:false};
+throttleOnce=true;
+await assembly.finishAssembleOrder(retryOrder,null,true);
+assert.deepEqual(assemblyCalls.slice(-3),['deduct_fbs','assemble','assemble']);
+assert.deepEqual(waitTimes,[9000]);
+assert.equal(retryOrder.supplierStatus,'confirm');
+assert.match(assemblyErrors.at(-1),/на сборке/);
 assembly.findInventoryItem=()=>null;
 canceledOrder.wbStatus = null;
 await assembly.finishAssembleOrder(canceledOrder,null,true);
@@ -316,7 +337,9 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const statusRequests=[];
     let upstream=0, pushes=0, deductions=0, sentKiz;
     let supplierStatus="new", wbStatus=null, wbRequiresKiz=true, currentKiz=null;
-    let remoteStatus, deductError;
+    let remoteStatus, deductError, patchStatus=409, attachedOrderIds=[];
+    let assignedSupply='test-supply', candidateSupplies=[], chosenWarehouse='2';
+    const supplyRequests=[];
     let orderReserved=false;
     const cancellationUpdates=[];
     let metaRows=[{orderId:1,meta:{sgtin:{status:'filled'}}}];
@@ -327,13 +350,14 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const sb={
       auth:{getUser:async()=>({data:{user:{id:'staff-auth'}}})},
       from:(table)=>{
-        let requested;
+        let requested, filterColumn;
         const query={
-          then:resolve=>Promise.resolve({data:requested?.filter(id=>orders.has(id)).map(id=>({order_id:id}))}).then(resolve),
-          eq:()=>query, in:(_field,ids)=>{requested=ids;return query;}, not:()=>query, is:()=>query,
-          or:()=>query, order:()=>query, limit:async()=>({data:pendingRows}),
+          then:resolve=>Promise.resolve({data:filterColumn==='wb_supply_id' ? [{wb_supply_id:'matching'}] :
+            requested?.filter(id=>orders.has(id)).map(id=>({order_id:id,wb_warehouse_id:chosenWarehouse}))}).then(resolve),
+          eq:()=>query, in:(field,ids)=>{requested=ids;filterColumn=field;return query;}, not:()=>query, is:()=>query,
+          or:()=>query, select:()=>query, order:()=>query, limit:async()=>({data:table==='wb_supplies'?candidateSupplies:pendingRows}),
           maybeSingle:async()=>({data: table==='wb_orders'
-            ? {order_id:1,requires_kiz:wbRequiresKiz,supplier_status:supplierStatus,wb_status:wbStatus,wb_supply_id:'test-supply',kiz_code:currentKiz}
+            ? {order_id:1,requires_kiz:wbRequiresKiz,supplier_status:supplierStatus,wb_status:wbStatus,wb_supply_id:assignedSupply,wb_warehouse_id:chosenWarehouse,kiz_code:currentKiz}
             : table==='wb_fbs_stock_operations' ? {state:'deducted',items:[{warehouse:'MAIN'}]}
             : table==='inventory' ? {requires_kiz:true}
             : {id:'c',name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:['1','2']}}),
@@ -386,7 +410,12 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
             {id:22,supplierStatus:'cancel',wbStatus:'canceled'}]});
         }
         if(parsedUrl.pathname.endsWith('/supplies/test-supply/orders') && init.method==='PATCH'){
-          return Response.json({code:'FailedToAddSupplyOrder'},{status:409});
+          return Response.json({code:'FailedToAddSupplyOrder'},{status:patchStatus,headers:{'X-Ratelimit-Retry':'9'}});
+        }
+        if(parsedUrl.pathname.endsWith('/supplies/test-supply/order-ids')) return Response.json({orderIds:attachedOrderIds});
+        if(parsedUrl.pathname.includes('/supplies/') && init.method==='GET'){
+          supplyRequests.push(parsedUrl.pathname);
+          if(parsedUrl.pathname.endsWith('/matching')) return Response.json({}, {status:429,headers:{'X-Ratelimit-Retry':'13'}});
         }
         if(url.endsWith('/api/v3/orders/new')){
           assert.equal(new URL(url).hostname,'marketplace-api-sandbox.wildberries.ru');
@@ -449,6 +478,25 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(pushes,2);
     wbStatus=null;
     orderReserved=false;
+    remoteStatus=null;
+    patchStatus=429;
+    const readsBeforeThrottle=statusRequests.length;
+    const throttled=await invoke(staff,{action:'assemble',orderId:1});
+    assert.equal(throttled.status,429);
+    assert.equal((await throttled.json()).retryAfterSeconds,9);
+    assert.equal(statusRequests.length,readsBeforeThrottle);
+    assignedSupply=null;
+    candidateSupplies=[{id:'other-warehouse'},{id:'matching'}];
+    const lookupThrottled=await invoke(staff,{action:'assemble',orderId:1});
+    assert.equal(lookupThrottled.status,429);
+    assert.equal((await lookupThrottled.json()).retryAfterSeconds,13);
+    assert.deepEqual(supplyRequests,['/api/v3/supplies/matching']);
+    assignedSupply='test-supply';
+    patchStatus=500;
+    attachedOrderIds=[1];
+    const reconciled=await invoke(staff,{action:'assemble',orderId:1});
+    assert.equal(reconciled.status,200);
+    assert.equal((await reconciled.json()).wbSupplyId,'test-supply');
     const early = await invoke(staff,{action:'attach_kiz',orderId:1,kizCode:'synthetic'});
     assert.notEqual(early.status,200);
     assert.equal(sentKiz,undefined);

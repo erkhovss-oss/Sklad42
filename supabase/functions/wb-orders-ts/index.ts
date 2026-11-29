@@ -9,6 +9,9 @@ const sellerToken = (stored: string | null) => liveProject()
 const CORS = { "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods":"POST, OPTIONS" };
 const json = (v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{...CORS,"Content-Type":"application/json"}});
 const errText = async (r:Response)=>{const t=await r.text();return t.slice(0,1200)||r.statusText};
+class WbRateLimitError extends Error {
+ constructor(readonly retryAfterSeconds:number){ super("WB 429: превышен лимит запросов"); }
+}
 const canceledWbStatuses = ["canceled","canceled_by_client","declined_by_client"];
 const isCanceled = (o:{supplier_status:string;wb_status:string|null})=>o.supplier_status==="cancel" ||
  (o.wb_status!==null && canceledWbStatuses.includes(o.wb_status) &&
@@ -75,6 +78,10 @@ Deno.serve(async(req)=>{
   const headers={Authorization:wbKey,"Content-Type":"application/json"};
   const wb=async(path:string,method="GET",body?:unknown)=>{
    const r=await fetch(marketplace()+path,{method,headers, ...(body===undefined?{}:{body:JSON.stringify(body)})});
+   if(r.status===429){
+    const seconds=Number(r.headers.get("X-Ratelimit-Retry") ?? r.headers.get("Retry-After"));
+    throw new WbRateLimitError(Number.isFinite(seconds) && seconds>0 ? Math.ceil(seconds) : 0);
+   }
    if(!r.ok) throw new Error("WB "+r.status+": "+await errText(r));
    if(r.status===204) return {};
    const t=await r.text(); return t?JSON.parse(t):{};
@@ -122,23 +129,42 @@ Deno.serve(async(req)=>{
   };
   const updateOrder=async(id:number,patch:any)=>{const {error}=await sb.from("wb_orders").update(patch).eq("client_id",clientId).eq("order_id",id);if(error)throw error;};
   const getSupply=async(id:string)=>await wb("/api/v3/supplies/"+encodeURIComponent(id));
-  const openSupply=async(purpose="main",warehouseId="")=>{
-   const {data}=await sb.from("wb_supplies").select("id").eq("client_id",clientId).eq("status","open").eq("purpose",purpose).order("created_at",{ascending:false}).limit(20);
-   for(const x of data||[]){try{
-    const info=await getSupply(x.id);if(info?.done!==false)continue;
-    const od=await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(x.id)+"/order-ids");
-    const ids=od.orders||od.orderIds||[];
-    if(!ids.length)return x.id;
+  const supplyOrderIds=async(id:string):Promise<number[]>=>{
+   const response=await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(id)+"/order-ids");
+   const ids=response.orders??response.orderIds;
+   if(!Array.isArray(ids)) throw new Error("WB не вернул список заказов поставки");
+   return ids.map(Number);
+  };
+  const openSupply=async(purpose="main",warehouseId="",orderId?:number)=>{
+   const {data,error:readError}=await sb.from("wb_supplies").select("id").eq("client_id",clientId).eq("status","open").eq("purpose",purpose).order("created_at",{ascending:false}).limit(20);
+   if(readError) throw new Error("Не удалось прочитать открытые поставки: "+readError.message);
+   const candidates=(data||[]).map((row:any)=>String(row.id));
+   const sameWarehouse=new Set<string>();
+   if(warehouseId && candidates.length>1){
+    const {data:matches,error}=await sb.from("wb_orders").select("wb_supply_id").eq("client_id",clientId).eq("wb_warehouse_id",warehouseId).in("wb_supply_id",candidates);
+    if(error) throw new Error("Не удалось проверить склады открытых поставок: "+error.message);
+    for(const match of matches||[]) sameWarehouse.add(String(match.wb_supply_id));
+    candidates.sort((a,b)=>Number(sameWarehouse.has(b))-Number(sameWarehouse.has(a)));
+   }
+   for(const candidate of candidates){try{
+    const info=await getSupply(candidate);if(info?.done!==false)continue;
+    const ids=await supplyOrderIds(candidate);
+    if(orderId && ids.includes(orderId)) return {id:candidate,alreadyAttached:true};
+    if(!ids.length)return {id:candidate,alreadyAttached:false};
     const {data:attached,error}=await sb.from("wb_orders").select("order_id,wb_warehouse_id").eq("client_id",clientId).in("order_id",ids);
-    if(!error&&attached&&attached.length===ids.length&&(!warehouseId||attached.every((z:any)=>String(z.wb_warehouse_id||"")===String(warehouseId))))return x.id;
-   }catch{}}
+    if(error) throw new Error("Не удалось проверить состав поставки: "+error.message);
+    if(attached&&attached.length===ids.length&&(!warehouseId||attached.every((z:any)=>String(z.wb_warehouse_id||"")===String(warehouseId))))return {id:candidate,alreadyAttached:false};
+   }catch(e){
+    if(e instanceof Error && /^WB 404:/.test(e.message)) continue;
+    throw e;
+   }}
    const {data:supplyName,error:nameError}=await sb.rpc("next_wb_supply_name",{p_client_id:clientId});
    if(nameError||!supplyName) throw new Error("Не удалось назначить номер поставки WB");
    const made=await wb("/api/v3/supplies","POST",{name:supplyName});
    if(!made?.id) throw new Error("WB не вернул ID новой поставки");
    const {error}=await sb.from("wb_supplies").insert({id:made.id,client_id:clientId,client_name:client.name,status:"open",purpose});
    if(error)throw new Error("Поставка создана в WB, но не записана в базе: "+error.message);
-   return String(made.id);
+   return {id:String(made.id),alreadyAttached:false};
   };
   const pushChangedStock=async(before:any)=>{
     const after=await sb.rpc("get_available_stock",{p_client_name:client.name});
@@ -279,13 +305,17 @@ Deno.serve(async(req)=>{
      const k=b.kizCode && o.kiz_status!=="attached" ? await attachKiz(id,String(b.kizCode)) : null;
      return json({ok:true,wbSupplyId:o.wb_supply_id,kizStatus:k?.kizStatus||o.kiz_status,warning:k?.warning});
     }
-    let supply=o.wb_supply_id;
-    if(!supply){supply=await openSupply("main",String(o.wb_warehouse_id||client.wb_warehouse_id||""));}
-    try{await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(supply)+"/orders","PATCH",{orders:[id]});}
+    const target=o.wb_supply_id ? {id:o.wb_supply_id,alreadyAttached:false} : await openSupply("main",String(o.wb_warehouse_id||client.wb_warehouse_id||""),id);
+    const supply=target.id;
+    try{
+     if(!target.alreadyAttached) await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(supply)+"/orders","PATCH",{orders:[id]});
+    }
     catch(e){
+     if(e instanceof WbRateLimitError) throw e;
      const canceled=await reconcileCancellation(id);
      if(canceled) return canceled;
-     throw new Error("Не удалось добавить заказ в поставку "+supply+": "+String(e));
+     const ids=await supplyOrderIds(supply).catch(()=>[]);
+     if(!ids.includes(id)) throw new Error("Не удалось добавить заказ в поставку "+supply+": "+String(e));
     }
     const {data:confirmed,error:confirmError}=await sb.from("wb_orders")
       .update({supplier_status:"confirm",wb_supply_id:supply})
@@ -368,7 +398,7 @@ Deno.serve(async(req)=>{
    }
    case "move_to_holding_supply":{
     const id=Number(b.orderId);const o=await getOrder(id);
-    const holding=await openSupply("b2b",String(o.wb_warehouse_id||client.wb_warehouse_id||""));
+    const {id:holding}=await openSupply("b2b",String(o.wb_warehouse_id||client.wb_warehouse_id||""));
     await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(holding)+"/orders","PATCH",{orders:[id]});
     await updateOrder(id,{wb_supply_id:holding});
     return json({ok:true,holdingSupplyId:holding});
@@ -477,5 +507,8 @@ Deno.serve(async(req)=>{
    await updateOrder(id,{kiz_code:kiz,kiz_status:status,kiz_decision:decision,kiz_updated_at:new Date().toISOString(),requires_kiz:true});
    return {ok:true,kizStatus:status,decision,warning};
   }
- }catch(e){return json({error:e instanceof Error?e.message:String(e)},500);}
+ }catch(e){
+  if(e instanceof WbRateLimitError) return json({error:e.message,code:"WB_RATE_LIMIT",retryAfterSeconds:e.retryAfterSeconds},429);
+  return json({error:e instanceof Error?e.message:String(e)},500);
+ }
 });
