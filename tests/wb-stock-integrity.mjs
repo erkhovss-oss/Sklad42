@@ -164,7 +164,12 @@ insert into ozon_orders values ('A','C','awaiting_packaging',1);
 `);
 for(const f of fs.readdirSync('supabase/migrations').sort()) await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));
 const first=async (q,args)=>Object.values((await db.query(q,args)).rows[0])[0];
+const firstCooldown = await first("select record_wb_order_rate_limit('c',60)");
+assert.deepEqual(await first("select record_wb_order_rate_limit('c',10)"),firstCooldown);
+assert.equal(await first("select count(*)::int from wb_order_rate_limits where client_id='other'"),0);
 for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await first("select has_table_privilege($1,'public.wb_order_rate_limits','select')",[role]),role==='service_role');
+  assert.equal(await first("select has_function_privilege($1,'public.record_wb_order_rate_limit(text,integer)','execute')",[role]),role==='service_role');
   for(const signature of ['wb_fbs_deduct(bigint,text,text,text,text,text,text)',
     'wb_fbs_restore(bigint,text,text,text,text,text,text,text,text)']){
     assert.equal(await first("select has_function_privilege($1,$2,'execute')",[role,signature]),role==='service_role');
@@ -339,6 +344,8 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     let supplierStatus="new", wbStatus=null, wbRequiresKiz=true, currentKiz=null;
     let remoteStatus, deductError, patchStatus=409, attachedOrderIds=[];
     let assignedSupply='test-supply', candidateSupplies=[], chosenWarehouse='2';
+    let retryAt=null, supplyLookups=0;
+    const closedSupplies=[];
     const supplyRequests=[];
     let orderReserved=false;
     const cancellationUpdates=[];
@@ -350,16 +357,18 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const sb={
       auth:{getUser:async()=>({data:{user:{id:'staff-auth'}}})},
       from:(table)=>{
-        let requested, filterColumn;
+        let requested, filterColumn, supplyUpdate;
         const query={
           then:resolve=>Promise.resolve({data:filterColumn==='wb_supply_id' ? [{wb_supply_id:'matching'}] :
             requested?.filter(id=>orders.has(id)).map(id=>({order_id:id,wb_warehouse_id:chosenWarehouse}))}).then(resolve),
-          eq:()=>query, in:(field,ids)=>{requested=ids;filterColumn=field;return query;}, not:()=>query, is:()=>query,
+          eq:(field,value)=>{if(field==='id'&&supplyUpdate) closedSupplies.push(value);return query;},
+          in:(field,ids)=>{requested=ids;filterColumn=field;return query;}, not:()=>query, is:()=>query,
           or:()=>query, select:()=>query, order:()=>query, limit:async()=>({data:table==='wb_supplies'?candidateSupplies:pendingRows}),
           maybeSingle:async()=>({data: table==='wb_orders'
             ? {order_id:1,requires_kiz:wbRequiresKiz,supplier_status:supplierStatus,wb_status:wbStatus,wb_supply_id:assignedSupply,wb_warehouse_id:chosenWarehouse,kiz_code:currentKiz}
             : table==='wb_fbs_stock_operations' ? {state:'deducted',items:[{warehouse:'MAIN'}]}
             : table==='inventory' ? {requires_kiz:true}
+            : table==='wb_order_rate_limits' ? {retry_at:retryAt}
             : {id:'c',name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:['1','2']}}),
           single:async()=>({data:table==='employees'
             ? {id:'staff',name:'Tester',role_id:'test',warehouse_id:'MAIN'}
@@ -373,17 +382,22 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
           return {data:fresh};
         }}),
         update:(patch)=>{
+          supplyUpdate=table==='wb_supplies' && patch.status==='closed';
           if(patch.kiz_status) verdictUpdates.push(patch);
           if(patch.wb_status){ cancellationUpdates.push(patch); wbStatus=patch.wb_status; supplierStatus=patch.supplier_status; }
           return query;
         },
       }; },
-      rpc:async(name)=>{
+      rpc:async(name,args)=>{
         if(name==='wb_fbs_deduct'){ deductions++; if(deductError) return {error:{message:deductError}}; }
+        if(name==='record_wb_order_rate_limit'){
+          retryAt=new Date(Date.now()+args.p_retry_seconds*1000).toISOString();
+          return {data:retryAt};
+        }
         return {data:name==='get_available_stock'?[{barcode:'10',wb_available:100-orders.size-Number(orderReserved && !wbStatus)}]:true};
       },
     };
-    const sandbox={exports:{},require:()=>({createClient:()=>sb}),Deno:{serve:handler=>{orderHandler=handler;},env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,URLSearchParams,
+    const sandbox={exports:{},require:()=>({createClient:()=>sb}),Deno:{serve:handler=>{orderHandler=handler;},env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,URLSearchParams,console:{warn(){}},
       fetch:async(url, init)=>{
         if(url.endsWith('/meta/sgtin')){
           sentKiz=JSON.parse(init.body).sgtins[0];
@@ -415,7 +429,13 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
         if(parsedUrl.pathname.endsWith('/supplies/test-supply/order-ids')) return Response.json({orderIds:attachedOrderIds});
         if(parsedUrl.pathname.includes('/supplies/') && init.method==='GET'){
           supplyRequests.push(parsedUrl.pathname);
-          if(parsedUrl.pathname.endsWith('/matching')) return Response.json({}, {status:429,headers:{'X-Ratelimit-Retry':'13'}});
+          if(parsedUrl.pathname.endsWith('/matching')){
+            supplyLookups++;
+            if(supplyLookups===1) return Response.json({}, {status:429,headers:{'X-Ratelimit-Retry':'13'}});
+            return Response.json({}, {status:404});
+          }
+          if(parsedUrl.pathname.endsWith('/other-warehouse')) return Response.json({done:false});
+          if(parsedUrl.pathname.endsWith('/other-warehouse/order-ids')) return Response.json({orderIds:[1]});
         }
         if(url.endsWith('/api/v3/orders/new')){
           assert.equal(new URL(url).hostname,'marketplace-api-sandbox.wildberries.ru');
@@ -485,12 +505,19 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(throttled.status,429);
     assert.equal((await throttled.json()).retryAfterSeconds,9);
     assert.equal(statusRequests.length,readsBeforeThrottle);
+    assert.equal((await invoke(h)).status,429);
+    assert.equal(upstream,2);
+    retryAt=new Date(Date.now()-1000).toISOString();
     assignedSupply=null;
     candidateSupplies=[{id:'other-warehouse'},{id:'matching'}];
     const lookupThrottled=await invoke(staff,{action:'assemble',orderId:1});
     assert.equal(lookupThrottled.status,429);
     assert.equal((await lookupThrottled.json()).retryAfterSeconds,13);
     assert.deepEqual(supplyRequests,['/api/v3/supplies/matching']);
+    retryAt=null;
+    const repairedLookup=await invoke(staff,{action:'assemble',orderId:1});
+    assert.equal((await repairedLookup.json()).wbSupplyId,'other-warehouse');
+    assert.deepEqual(closedSupplies,['matching']);
     assignedSupply='test-supply';
     patchStatus=500;
     attachedOrderIds=[1];

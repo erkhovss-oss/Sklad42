@@ -10,7 +10,7 @@ const CORS = { "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers"
 const json = (v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{...CORS,"Content-Type":"application/json"}});
 const errText = async (r:Response)=>{const t=await r.text();return t.slice(0,1200)||r.statusText};
 class WbRateLimitError extends Error {
- constructor(readonly retryAfterSeconds:number){ super("WB 429: превышен лимит запросов"); }
+ constructor(readonly retryAfterSeconds:number){ super(`WB 429: превышен лимит запросов. Повтор через ${retryAfterSeconds} с или позже`); }
 }
 const canceledWbStatuses = ["canceled","canceled_by_client","declined_by_client"];
 const isCanceled = (o:{supplier_status:string;wb_status:string|null})=>o.supplier_status==="cancel" ||
@@ -76,11 +76,26 @@ Deno.serve(async(req)=>{
   const wbKey=sellerToken(client.wb_key);
   if(!wbKey) return json({error:"У клиента не сохранён API-ключ Wildberries"},400);
   const headers={Authorization:wbKey,"Content-Type":"application/json"};
+  let retryAt: number | undefined;
   const wb=async(path:string,method="GET",body?:unknown)=>{
+   if(retryAt===undefined){
+    const {data,error}=await sb.from("wb_order_rate_limits").select("retry_at").eq("client_id",clientId).maybeSingle();
+    if(error) throw new Error("Не удалось проверить паузу запросов WB: "+error.message);
+    retryAt=data?.retry_at ? Date.parse(data.retry_at) : 0;
+   }
+   const remaining=Math.ceil((retryAt-Date.now())/1000);
+   if(remaining>0) throw new WbRateLimitError(remaining);
    const r=await fetch(marketplace()+path,{method,headers, ...(body===undefined?{}:{body:JSON.stringify(body)})});
    if(r.status===429){
-    const seconds=Number(r.headers.get("X-Ratelimit-Retry") ?? r.headers.get("Retry-After"));
-    throw new WbRateLimitError(Number.isFinite(seconds) && seconds>0 ? Math.ceil(seconds) : 0);
+    const retryHeader=r.headers.get("X-Ratelimit-Retry") ?? r.headers.get("Retry-After");
+    const seconds=Number(retryHeader) || (Date.parse(retryHeader||"")-Date.now())/1000;
+    const wait=Number.isFinite(seconds) && seconds>0 ? Math.min(2147483647,Math.ceil(seconds)) : 10;
+    retryAt=Date.now()+wait*1000;
+    const {data,error}=await sb.rpc("record_wb_order_rate_limit",{p_client_id:clientId,p_retry_seconds:wait});
+    if(error) console.warn("Не удалось сохранить паузу WB", error.code);
+    if(typeof data==="string") retryAt=Math.max(retryAt,Date.parse(data));
+    console.warn("WB 429", {action,clientId,method,endpoint:path.split("?")[0],retryAfterSeconds:wait,requestId:r.headers.get("X-Request-Id")});
+    throw new WbRateLimitError(Math.max(1,Math.ceil((retryAt-Date.now())/1000)));
    }
    if(!r.ok) throw new Error("WB "+r.status+": "+await errText(r));
    if(r.status===204) return {};
@@ -146,18 +161,28 @@ Deno.serve(async(req)=>{
     for(const match of matches||[]) sameWarehouse.add(String(match.wb_supply_id));
     candidates.sort((a,b)=>Number(sameWarehouse.has(b))-Number(sameWarehouse.has(a)));
    }
-   for(const candidate of candidates){try{
-    const info=await getSupply(candidate);if(info?.done!==false)continue;
-    const ids=await supplyOrderIds(candidate);
+   for(const candidate of candidates){
+    const info=await getSupply(candidate).catch(e=>{
+     if(e instanceof Error && /^WB 404:/.test(e.message)) return {done:true};
+     throw e;
+    });
+    if(info?.done===true){
+     const {error}=await sb.from("wb_supplies").update({status:"closed"}).eq("id",candidate).eq("client_id",clientId).eq("status","open");
+     if(error) throw new Error("Не удалось отметить закрытую поставку: "+error.message);
+     continue;
+    }
+    if(info?.done!==false) throw new Error("WB не вернул статус поставки");
+    const ids=await supplyOrderIds(candidate).catch(e=>{
+     if(e instanceof Error && /^WB 404:/.test(e.message)) return null;
+     throw e;
+    });
+    if(!ids) continue;
     if(orderId && ids.includes(orderId)) return {id:candidate,alreadyAttached:true};
     if(!ids.length)return {id:candidate,alreadyAttached:false};
     const {data:attached,error}=await sb.from("wb_orders").select("order_id,wb_warehouse_id").eq("client_id",clientId).in("order_id",ids);
     if(error) throw new Error("Не удалось проверить состав поставки: "+error.message);
     if(attached&&attached.length===ids.length&&(!warehouseId||attached.every((z:any)=>String(z.wb_warehouse_id||"")===String(warehouseId))))return {id:candidate,alreadyAttached:false};
-   }catch(e){
-    if(e instanceof Error && /^WB 404:/.test(e.message)) continue;
-    throw e;
-   }}
+   }
    const {data:supplyName,error:nameError}=await sb.rpc("next_wb_supply_name",{p_client_id:clientId});
    if(nameError||!supplyName) throw new Error("Не удалось назначить номер поставки WB");
    const made=await wb("/api/v3/supplies","POST",{name:supplyName});
