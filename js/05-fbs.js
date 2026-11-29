@@ -1201,6 +1201,16 @@ function exitScanMode(){
   assemblyDoneIds = new Set();
   renderFbsBody();
 }
+function setupFbsOrderScanInput(input){
+  forceEnglishInput(input);
+  input.addEventListener('input', ()=>{
+    const normalized = fromRuLayout(input.value);
+    if(normalized===input.value) return;
+    const start = input.selectionStart, end = input.selectionEnd;
+    input.value = normalized;
+    input.setSelectionRange(start,end);
+  });
+}
 function renderScanModeScreen(msg, msgIsError){
   lastScanMsg = msg || ''; lastScanErr = !!msgIsError;
   const body = document.getElementById('fbsBody');
@@ -1209,7 +1219,7 @@ function renderScanModeScreen(msg, msgIsError){
       <div class="eyebrow" style="margin-bottom:10px">Поиск заказа</div>
       ${pickProgressHtml()}
       <p style="font-size:13px;color:var(--ink-soft);margin-bottom:20px">Отсканируйте стикер заказа WB (код вида *DbEFl55V) — заказ откроется автоматически.</p>
-      <input class="search mono" id="orderScanInput" placeholder="Ждём скан…" style="width:100%;text-align:center;font-size:16px;padding:14px" autofocus
+      <input class="search mono" id="orderScanInput" placeholder="Ждём скан…" style="width:100%;text-align:center;font-size:16px;padding:14px" autocomplete="off" autocapitalize="off" spellcheck="false"
         onkeydown="if(event.key==='Enter') handleOrderScan(this)">
       ${msg ? `<p style="font-size:13px;margin-top:14px;font-weight:600;color:${msgIsError?'var(--warn)':'var(--ok)'}">${escapeHtml(msg)}</p>` : ''}
       ${remainingListHtml()}
@@ -1222,7 +1232,9 @@ function renderScanModeScreen(msg, msgIsError){
       </div>
     </div>
   `;
-  setTimeout(()=>{ const el = document.getElementById('orderScanInput'); if(el){ forceEnglishInput(el); el.focus(); } }, 50);
+  const input = document.getElementById('orderScanInput');
+  setupFbsOrderScanInput(input);
+  input.focus();
 }
 // Код стикера заказа WB — то, что зашито в штрихкод на этикетке (например «*DbEFl55V»). Это поле barcode из ответа WB
 // про стикеры; в самом заказе его нет, поэтому при первом скане запрашиваем стикеры заказов «На сборке» у WB и запоминаем.
@@ -1632,7 +1644,7 @@ function renderAssemblyModeStepContent(order, requiresKiz){
       </div>
       <div style="margin-bottom:16px;padding:10px 12px;background:var(--bg);border-radius:10px">
         <div class="eyebrow" style="margin-bottom:6px">🔍 Найти заказ по коду (если товары перемешаны)</div>
-        <input class="search mono" id="wizardFindByCodeInput" placeholder="Номер заказа, штрихкод или код со стикера…" style="width:100%;max-width:420px" autocomplete="off">
+        <input class="search mono" id="wizardFindByCodeInput" placeholder="Отсканируйте стикер заказа WB…" style="width:100%;max-width:420px" autocomplete="off" autocapitalize="off" spellcheck="false">
         <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--ink-soft);margin-top:8px;cursor:pointer">
           <input type="checkbox" id="wizardAutoSearch" ${isAssemblyAutoSearch()?'checked':''} onchange="setAssemblyAutoSearch(this.checked)"> После заказа сразу открывать поиск (не идти по очереди)
         </label>
@@ -1680,7 +1692,7 @@ function renderAssemblyModeStepContent(order, requiresKiz){
     </div>
   `;
   const findInput = document.getElementById('wizardFindByCodeInput');
-  forceEnglishInput(findInput);
+  setupFbsOrderScanInput(findInput);
   findInput.addEventListener('keydown', (e)=>{
     if(e.key!=='Enter') return;
     wizardFindByCode(findInput);
