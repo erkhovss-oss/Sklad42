@@ -2328,7 +2328,12 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
     if(error || (data && data.error)){
       if(await handleFbsAssemblyCancellation(order,data,error)) return;
       const msg = await extractEdgeFunctionError(data, error);
-      toast(`WB (сборка заказа №${order.orderId}): ${msg}. Товар списан и заблокирован — повторите сборку после проверки WB`);
+      const retrySeconds = Math.ceil(((fbsWbRetryUntil.get(order.clientId)||0)-Date.now())/1000);
+      if(retrySeconds>0 && /\b429\b|Too Many Requests|rate limit|ограничил частоту/i.test(msg)){
+        toast(`Заказ №${order.orderId}: лимит WB. Повторите отправку через ${retrySeconds} с. Списание уже подтверждено.`);
+      }else{
+        toast(`WB (сборка заказа №${order.orderId}): ${msg}. Товар списан и заблокирован — повторите сборку после проверки WB`);
+      }
       renderFbsBody();
       return;
     }
