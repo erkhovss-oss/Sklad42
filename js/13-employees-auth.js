@@ -172,10 +172,21 @@ function saveEmployee(id){
 }
 function togglePermission(roleId, key){
   const role = roles.find(r=>r.id===roleId);
+  const previous = role.permissions[key];
   role.permissions[key] = !role.permissions[key];
   renderEmployeesTab();
   sb.from('roles').update({permissions: role.permissions}).eq('id', roleId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить права в базе'); }
+    if(error){
+      console.error(error);
+      toast('Не удалось сохранить права в базе');
+      if(key==='fbo'){
+        role.permissions[key] = previous;
+        renderEmployeesTab();
+      }
+    }else if(key==='fbo' && currentUser?.roleId===roleId){
+      if(!hasPermission('fbo')) clearFboTab();
+      applyNavPermissions();
+    }
   });
 }
 function createRole(){
@@ -213,7 +224,7 @@ function renderEmployeesTab(){
   const body = document.getElementById('employeesBody');
 
   if(currentEmployeesView==='roles'){
-    const permLabels = [['dashboard','Дашборд'],['inventory','Остатки'],['clients','Клиенты'],['storage','Хранение'],['supplies','Плановые поставки'],['outbound','Поставка на склад'],['fbs','Заказы FBS'],['ozon','Заказы Ozon'],['packing','Задания на упаковку'],['kizdup','Дубль КИЗ'],['prsettings','Настройки печати'],['dds','ДДС'],['stocktake','Инвентаризация'],['warehouses','Склады'],['consumables','Расходники'],['returns','Возвраты'],['employees','Сотрудники']];
+    const permLabels = [['dashboard','Дашборд'],['inventory','Остатки'],['clients','Клиенты'],['storage','Хранение'],['supplies','Плановые поставки'],['outbound','Поставка на склад'],['fbs','Заказы FBS'],['fbo','Поставки ФБО WB'],['ozon','Заказы Ozon'],['packing','Задания на упаковку'],['kizdup','Дубль КИЗ'],['prsettings','Настройки печати'],['dds','ДДС'],['stocktake','Инвентаризация'],['warehouses','Склады'],['consumables','Расходники'],['returns','Возвраты'],['employees','Сотрудники']];
     body.innerHTML = `
       <div class="panel" style="padding:18px;margin-bottom:18px">
         <div class="eyebrow" style="margin-bottom:10px">Новая роль</div>
