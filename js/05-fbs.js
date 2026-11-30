@@ -999,7 +999,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
             ${g.orders.map(o=>`
               <div class="pick-row">
                 ${!isDelivered ? `<input type="checkbox" ${fbsCloseSelectedOrders.includes(o.orderId)?'checked':''} onchange="toggleFbsCloseSelected(${o.orderId}, this.checked)">` : ''}
-                <div><div class="sku-name">${(pi=>pi.name)(findLocalProductInfo(o))}${(pi=>pi.color?` · ${escapeHtml(pi.color)}`:'')(findLocalProductInfo(o))}${o.size?` · ${o.size}`:''}${o.outOfStock?' <span style="color:var(--warn);font-weight:700">· ❌ НЕТ НА СКЛАДЕ</span>':''}</div><div class="sku-code mono">${o.article}${o.barcode?` · ШК ${o.barcode}`:''} · заказ №${o.orderId}${(pi=>pi.cell?` · яч. ${pi.cell}`:'')(findLocalProductInfo(o))}${o.orderCreatedAt?` · ${timeAgoRu(o.orderCreatedAt)}`:''}${isDelivered?'':renderKizStatusLabel(o)}${isDelivered?'':pickBadgeHtml(o)}</div></div>
+                <div><div class="sku-name">${(pi=>pi.name)(findLocalProductInfo(o))}${(pi=>pi.color?` · ${escapeHtml(pi.color)}`:'')(findLocalProductInfo(o))}${o.size?` · ${o.size}`:''}${o.outOfStock?' <span style="color:var(--warn);font-weight:700">· ❌ НЕТ НА СКЛАДЕ</span>':''}</div><div class="sku-code mono">${o.article}${o.barcode?` · ШК ${o.barcode}`:''} · заказ №${o.orderId}${(pi=>pi.cell?` · яч. ${pi.cell}`:'')(findLocalProductInfo(o))}${isDelivered ? (o.orderCreatedAt ? ` · ${timeAgoRu(o.orderCreatedAt)}` : '') : renderFbsAssemblyAge(o.orderCreatedAt)}${isDelivered?'':renderKizStatusLabel(o)}${isDelivered?'':pickBadgeHtml(o)}</div></div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                   ${!isDelivered && clientId ? renderTrbxAssignControl(o) : ''}
                   ${isDelivered ? fbsStatusBadge(o) : ''}
@@ -3341,6 +3341,15 @@ function printAllFbsStickers(){
     win.document.close();
     toast(`Готово: ${groupList.length} карточек товара, ${orderedStickers.length} QR-стикеров${hadError?' (у части клиентов была ошибка получения)':''}`);
   });
+}
+function renderFbsAssemblyAge(createdAt){
+  const elapsed = Date.now() - Date.parse(createdAt);
+  if(!Number.isFinite(elapsed) || elapsed<0) return '';
+  const minutes = Math.floor(elapsed/60000);
+  const hours = Math.floor(minutes/60);
+  const tone = hours>=24 ? 'overdue' : hours>=20 ? 'soon' : 'fresh';
+  const label = hours ? `${hours} ч ${minutes%60} мин назад` : minutes ? `${minutes} мин назад` : 'только что';
+  return ` · <span class="fbs-assembly-age ${tone}">${label}</span>`;
 }
 function timeAgoRu(isoString){
   if(!isoString) return '';

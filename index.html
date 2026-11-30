@@ -414,6 +414,10 @@
   .pick-row:last-child{border-bottom:none;}
   .pick-row .sku-name{font-weight:600;font-size:14px;}
   .pick-row .sku-code{font-size:12px;color:var(--ink-soft);}
+  .fbs-assembly-age{padding:1px 4px;border-radius:4px;font-weight:700;white-space:nowrap;}
+  .fbs-assembly-age.fresh{color:#23633E;background:var(--ok-bg);}
+  .fbs-assembly-age.soon{color:#795400;background:#FFF1C2;}
+  .fbs-assembly-age.overdue{color:#A52121;background:#FDE9E9;}
   .pick-row .qty-need{margin-left:auto;font-family:'IBM Plex Mono',monospace;font-size:13px;color:var(--ink-soft);}
   .pick-row.done{background:var(--ok-bg);}
   .pick-row.done .sku-name{color:var(--ok);}
@@ -1052,7 +1056,7 @@
 <script src="js/02-inventory.js?v=20261127-wb-stock-integrity"></script>
 <script src="js/03-clients-storage.js?v=20261128-client-setup-warnings"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
-<script src="js/05-fbs.js?v=20261130-wb-supply-creation-time"></script>
+<script src="js/05-fbs.js?v=20261130-wb-fbs-order-age"></script>
 <script src="js/06-outbound-boxes.js?v=20261122c"></script>
 <script src="js/07-dds-billing.js?v=20261122c"></script>
 <script src="js/08-warehouses-consumables.js?v=20261122c"></script>
