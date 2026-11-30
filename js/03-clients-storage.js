@@ -233,10 +233,10 @@ async function saveWbWarehouseId(clientId){
   const ids=Array.from(new Set([...(selected||[]),...(val?[val]:[])]));
   if(!val){toast('Выберите основной склад WB');return;} if(!ids.includes(val)){toast('Основной склад должен входить в список выбранных');return;}
   const threshold=Math.max(0,Math.floor(Number((document.getElementById('wbStockThreshold-'+clientId)||{}).value??c.wbStockSwitchThreshold??3)));
-  const {error}=await sb.from('clients').update({wb_warehouse_id:val,wb_warehouse_ids:ids,wb_stock_switch_threshold:threshold,wb_auto_sync:false}).eq('id',clientId);
+  const {error}=await sb.from('clients').update({wb_warehouse_id:val,wb_warehouse_ids:ids,wb_stock_switch_threshold:threshold}).eq('id',clientId);
   if(error){console.error(error);toast('Не удалось сохранить настройки складов WB');return;}
-  c.wbWarehouseId=val;c.wbWarehouseIds=ids;c.wbStockSwitchThreshold=threshold;c.wbAutoSync=false;
-  toast('Склады WB и порог переключения сохранены. Автосинхронизация выключена — включите её, когда будете готовы');renderClients();
+  c.wbWarehouseId=val;c.wbWarehouseIds=ids;c.wbStockSwitchThreshold=threshold;
+  toast('Склады WB и порог переключения сохранены');renderClients();
 }
 function connectOzon(clientId){
   const client = clients.find(c=>c.id===clientId);
@@ -989,14 +989,14 @@ function renderClientDetail(body){
       ${c.wbWarehouseId ? `
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
           <button class="btn ${c.wbAutoSync?'btn-accent':'btn-ghost'}" style="padding:6px 12px;font-size:12px" onclick="toggleWbAutoSync('${c.id}')">${c.wbAutoSync?'🔄 Автосинхронизация: Вкл':'⏸ Автосинхронизация: Выкл'}</button>
-          <span style="font-size:11px;color:var(--ink-faint)">${c.wbAutoSync ? 'Остатки отправляются на WB сами, через пару секунд после изменения' : 'Отправка только вручную, кнопкой ниже'}</span>
+          <span style="font-size:11px;color:var(--ink-faint)">${c.wbAutoSync ? 'Остатки проверяются автоматически' : 'Плановая сверка остатков выключена. Для сверки нажмите «Обновить сейчас»'}</span>
         </div>
       ` : `<p style="font-size:11px;color:var(--ink-faint);margin-bottom:12px">Укажите ID склада — тогда можно будет включить автосинхронизацию</p>`}
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <button class="btn btn-accent" onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
         ${c.wbLastSyncError
           ? `<span style="font-size:11px;color:var(--warn)" title="${escapeHtml(c.wbLastSyncError)}">⚠ ошибка последней отправки</span>`
-          : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на WB обновлены ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
+          : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">последняя сверка остатков с WB ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
       </div>
     </div>
     ` : ''}

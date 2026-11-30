@@ -353,6 +353,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const pendingRows=[12,13,14,15,16].map(id=>({order_id:id,kiz_code:'synthetic',
       kiz_status:id>=15?'attached':'pending',kiz_updated_at:null}));
     const verdictUpdates=[];
+    const stockMetadataUpdates=[];
     let orderHandler;
     const sb={
       auth:{getUser:async()=>({data:{user:{id:'staff-auth'}}})},
@@ -383,6 +384,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
         }}),
         update:(patch)=>{
           supplyUpdate=table==='wb_supplies' && patch.status==='closed';
+          if(table==='clients' && ('wb_last_synced_at' in patch || 'wb_last_sync_error' in patch)) stockMetadataUpdates.push(patch);
           if(patch.kiz_status) verdictUpdates.push(patch);
           if(patch.wb_status){ cancellationUpdates.push(patch); wbStatus=patch.wb_status; supplierStatus=patch.supplier_status; }
           return query;
@@ -457,6 +459,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(orders.get(2).requires_kiz,null);
     assert.equal((await (await invoke(h)).json()).fetched,0);
     assert.equal(pushes,1);
+    assert.deepEqual(stockMetadataUpdates,[]);
     const recovered=await (await invoke(h,{action:'discover_missing_orders'})).json();
     assert.deepEqual(historyCursors,['0','12']);
     assert.deepEqual(statusRequests,[20,22,23]);
@@ -585,6 +588,8 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   assert.equal((await invoke({'x-wms-cron-token':'cron-test'})).status,200); assert.deepEqual(calls,[['1',3]]);
   calls=[]; current={1:3,2:5}; desired=2;
   assert.equal((await invoke()).status,200); assert.deepEqual(calls,[['1',2],['2',2]]);
+  calls=[]; current={1:73,2:74}; desired=0;
+  assert.equal((await invoke()).status,200); assert.deepEqual(calls,[['1',0],['2',0]]);
   assert.equal((await invoke({})).status,401);
   assert.deepEqual((await Promise.all([invoke(),invoke()])).map(r=>r.status).sort(),[200,409]);
   console.log('WB mock: 100→99 on both warehouses, unchanged values, low-stock no refill, secondary reduction, cron and missing credentials');
