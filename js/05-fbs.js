@@ -768,7 +768,7 @@ function setFbsView(view){
     pageSizeSelect.style.display = ['complete','done','archive'].includes(view) ? '' : 'none';
     pageSizeSelect.value = String(fbsCompletePageSize);
   }
-  if(view==='complete') void loadFbsSupplyDates();
+  if(fbsViewHasSupplyCards()) void loadFbsSupplyDates();
   renderFbsBody();
   if(isFbsHistoryView()) void loadFbsOrderHistory();
 }
@@ -783,7 +783,7 @@ function renderFbsOrders(){
   if(Date.now()-fbsActiveLoad.updatedAt>=30000) void loadActiveFbsOrders();
 }
 async function refreshFbsOrders(){
-  const supplyDates = fbsView==='complete' ? loadFbsSupplyDates() : null;
+  const supplyDates = fbsViewHasSupplyCards() ? loadFbsSupplyDates() : null;
   await loadActiveFbsOrders();
   if(isFbsHistoryView()) await loadFbsOrderHistory();
   await supplyDates;
@@ -917,6 +917,10 @@ function fbsSupplyWarehouseLabel(orders){
   }).join(' · ');
 }
 const fbsSupplyDateFormat = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Moscow'});
+const fbsSupplyCreatedFormat = new Intl.DateTimeFormat('ru-RU',{
+  day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit',
+  hourCycle:'h23', timeZone:'Europe/Moscow'
+});
 function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
   if(!rows.length) return '';
   const groups = {};
@@ -927,7 +931,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
     groups[key].orders.push(o);
   });
   const groupByDate = fbsView==='complete';
-  const closedAt = key=>fbsSupplyClosedAt.get(groups[key].supplyId);
+  const closedAt = key=>fbsSupplyDates.get(groups[key].supplyId)?.closedAt;
   if(groupByDate) order.sort((a,b)=>(closedAt(b) ?? 0)-(closedAt(a) ?? 0));
   let pageOrder = order;
   let paginationHtml = '';
@@ -954,6 +958,13 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
   let previousDay;
   return `<div>${pageOrder.map(key=>{
     const g = groups[key];
+    const createdAt = fbsSupplyDates.get(g.supplyId)?.createdAt;
+    let createdLabel = '';
+    if(createdAt!==undefined){
+      createdLabel = ` · Создана <time datetime="${new Date(createdAt).toISOString()}">${fbsSupplyCreatedFormat.format(createdAt)} МСК</time>`;
+    }else if(g.supplyId && fbsSupplyDatesReady){
+      createdLabel = ' · Время создания не сохранено';
+    }
     let dateHeading = '';
     if(groupByDate){
       const closed = closedAt(key);
@@ -974,7 +985,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:10px">
           <div style="cursor:pointer;flex:1" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">
             <div style="font-weight:600;font-size:14px">${g.supplyId ? 'Поставка ' + escapeHtml(g.supplyId) : 'Без номера поставки'}${!clientId?` · ${escapeHtml(g.clientName)}`:''}</div>
-            <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(fbsSupplyWarehouseLabel(g.orders))}</div>
+            <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(fbsSupplyWarehouseLabel(g.orders))}${createdLabel}</div>
             <div style="font-size:12px;color:var(--ink-faint)">${g.orders.length} заказ(ов)${summary ? ' · ' + summary : ''}${missingKizInGroup?` · ⚠ КИЗ не привязан: ${missingKizInGroup}`:''}${outOfStockInGroup?` · ❌ нет на складе: ${outOfStockInGroup}`:''}</div>
           </div>
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadSupplyBarcode('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">📥 QR поставки</button>` : ''}
@@ -3847,33 +3858,38 @@ function printFbsSticker(orderId){
 }
 const fbsActiveLoad = {ready:false,error:false,promise:null,updatedAt:0};
 const fbsHistoryLoad = {ready:false,error:false,promise:null};
-let fbsSupplyClosedAt = new Map();
+let fbsSupplyDates = new Map();
 let fbsSupplyDatesReady = false;
 let fbsSupplyDatesPromise = null;
 const isFbsHistoryView = ()=>fbsView!=='new' && fbsView!=='confirm';
+const fbsViewHasSupplyCards = ()=>fbsView!=='new' && fbsView!=='cancel';
 const isHistoricalFbsOrder = order=>['cancel','complete'].includes(order.supplierStatus);
 
 async function fetchFbsSupplyDates(){
   const dates = new Map();
   const pageSize = 1000;
   for(let from=0;;from+=pageSize){
-    const {data,error} = await sb.from('wb_supplies').select('id,closed_at').not('closed_at','is',null)
+    const {data,error} = await sb.from('wb_supplies').select('id,created_at,closed_at')
       .order('id').range(from,from+pageSize-1);
     if(error) throw error;
     for(const supply of data||[]){
-      const timestamp = Date.parse(supply.closed_at);
-      if(Number.isFinite(timestamp)) dates.set(supply.id,timestamp);
+      const createdAt = Date.parse(supply.created_at);
+      const closedAt = Date.parse(supply.closed_at);
+      dates.set(supply.id,{
+        createdAt:Number.isFinite(createdAt) ? createdAt : undefined,
+        closedAt:Number.isFinite(closedAt) ? closedAt : undefined
+      });
     }
     if(!data || data.length<pageSize) break;
   }
-  fbsSupplyClosedAt = dates;
+  fbsSupplyDates = dates;
   fbsSupplyDatesReady = true;
 }
 function loadFbsSupplyDates(){
   if(!fbsSupplyDatesPromise){
     fbsSupplyDatesPromise = fetchFbsSupplyDates().catch(console.error).finally(()=>{
       fbsSupplyDatesPromise = null;
-      if(fbsView==='complete' && !fbsAssemblyScreenOpen()) tryRealtimeRender('wb');
+      if(fbsViewHasSupplyCards() && !fbsAssemblyScreenOpen()) tryRealtimeRender('wb');
     });
   }
   return fbsSupplyDatesPromise;
