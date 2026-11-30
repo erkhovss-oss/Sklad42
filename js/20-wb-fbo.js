@@ -153,6 +153,7 @@ function openFboSupply(clientId, row, trigger){
   const ref = fboSupplyRef(row);
   if(!ref) return;
   fboOpenSupply = { ...ref, clientId, row, tab:'goods', sections:{}, selectedPackages:new Set(), trigger };
+  fboPacking.open(fboOpenSupply);
   fboById('fboGoodsSearch').value = '';
   fboById('fboPackageSearch').value = '';
   fboById('fboListView').hidden = true;
@@ -167,6 +168,7 @@ function openFboSupply(clientId, row, trigger){
 function closeFboSupply(restoreFocus = false){
   const trigger = fboOpenSupply?.trigger;
   fboOpenSupply = null;
+  fboPacking.close();
   fboById('fboSupplyView').hidden = true;
   fboById('fboListView').hidden = false;
   if(restoreFocus){
@@ -207,7 +209,10 @@ async function loadFboSupplySection(tab, append = false){
     section.error = error.message;
   }finally{
     section.loading = false;
-    if(fboOpenSupply===supply && (tab==='details' || tab===supply.tab)) render();
+    if(fboOpenSupply===supply){
+      if(tab==='details' || tab===supply.tab) render();
+      else if(tab==='goods' && supply.tab==='package') fboPacking.render(supply);
+    }
   }
 }
 function fboLoadFeedback(section, tab){
@@ -279,6 +284,7 @@ function renderFboSupplyPanel(){
   }
   fboById('fboDetailBody').innerHTML = html + fboLoadFeedback(section,supply.tab);
   if(supply.tab==='package') updateFboPackageSelection();
+  fboPacking.render(supply);
 }
 function renderFboSupplyGoods(section){
   if(!section.rows.length) return '<p class="fbo-message">WB пока не передал список товаров.</p>';

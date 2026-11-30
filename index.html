@@ -372,6 +372,12 @@
   .fbo-package-list-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;}
   .fbo-package-list-head label,.fbo-package-choice{display:inline-flex;align-items:center;gap:6px;min-height:32px;}
   .fbo-package-list-head input,.fbo-package-choice input{width:16px;height:16px;accent-color:var(--accent);}
+  .fbo-packing{border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;}
+  .fbo-packing summary{cursor:pointer;font-weight:700;}
+  .fbo-packing .fbo-supply-tools{align-items:end;}
+  .fbo-packing label{display:grid;gap:4px;}
+  .fbo-packing input[type="number"]{width:85px;}
+  .fbo-packing [hidden]{display:none;}
   .fbo-supply-note{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);}
   .fbo-metrics,.fbo-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;}
   .fbo-metrics div,.fbo-fields div{padding:10px 12px;background:var(--bg);border-radius:8px;}
@@ -863,6 +869,25 @@
               <a class="btn btn-ghost" href="https://seller.wildberries.ru/supplies-management/all-supplies" target="_blank" rel="noopener noreferrer">Открыть поставки в WB</a>
               <button type="button" class="btn btn-ghost" id="fboPackageRefresh">Обновить короба</button>
             </div>
+            <details class="fbo-packing" id="fboPacking" hidden>
+              <summary>Распределить товары по коробам для Excel</summary>
+              <p class="fbo-muted">Для поставок с ручным вводом ШК короба в шаблоне WB. Черновик хранится в этом браузере.</p>
+              <form class="fbo-supply-tools" id="fboPackingForm">
+                <label>ШК короба для Excel <input id="fboPackingBox" class="search" list="fboPackingBoxes" maxlength="128" autocomplete="off" required></label>
+                <datalist id="fboPackingBoxes"></datalist>
+                <label>Штрихкод товара <input id="fboPackingBarcode" class="search" maxlength="128" required autocomplete="off"></label>
+                <label>Штук <input id="fboPackingQty" class="search" type="number" min="1" step="1" value="1" required></label>
+                <label>Годен до <input id="fboPackingExpiry" class="search" type="date"></label>
+                <button class="btn btn-accent" id="fboPackingAdd" type="submit">Добавить в короб</button>
+              </form>
+              <div class="fbo-supply-tools">
+                <button class="btn btn-ghost" type="button" id="fboPackingMore" hidden>Загрузить товары для упаковки</button>
+                <label>Шаблон упаковки WB <input id="fboPackingFile" type="file" accept=".xlsx"></label>
+                <button class="btn btn-ghost" type="button" id="fboPackingExport">Скачать заполненный XLSX</button>
+              </div>
+              <p id="fboPackingFeedback" role="status" aria-live="polite"></p>
+              <div class="fbo-table-wrap" id="fboPackingRows"></div>
+            </details>
             <div id="fboDetailBody"></div>
           </div>
         </div>
@@ -1159,7 +1184,8 @@
 <script src="js/17-ozon-products.js?v=20261122c"></script>
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261122c"></script>
-<script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
+<script src="js/21-wb-fbo-packing.js?v=20261130-wb-fbo-packing"></script>
+<script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packing"></script>
 <script src="js/15-init.js?v=20261128-fast-wb-orders"></script>
 </body>
 </html>
