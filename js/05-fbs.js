@@ -2425,7 +2425,8 @@ async function cancelFbsOrder(orderId){
 // доставку нельзя без пункта отгрузки, способа доставки и даты. Всё это собрано в одном окне — как в кабинете WB.
 // Серверная часть — функция wb-supply-ts (доступна только вошедшим сотрудникам).
 const SHIP_CARGO_NAMES = {1:'МГТ', 2:'СГТ', 3:'КГТ+'};
-const SHIP_POINT_TYPES = {pp:'ПВЗ', sc:'СЦ', sw:'Склад'};
+const SHIP_POINT_TYPES = {pp:'ПВЗ', sc:'СЦ', sw:'Склад', pfc:'ПФЦ', gpp:'ППТ'};
+const SHIP_BOX_POINT_TYPES = new Set(['pp','pfc','gpp']);
 let shipState = null;
 let fbsTrbxSupplyId = '';
 
@@ -2586,7 +2587,7 @@ async function openSupplyShipment(clientId, orders, supplyId){
   shipState = {
     clientId, supplyId: supplyId || '', clientName: client ? client.name : '', orders: orders || [],
     supply:null, trbxes:[], orderIds:[], fatal:false,
-    points:null, pointsLoading:false, pointsError:'', pointId:null,
+    points:null, pointsLoading:false, pointsError:'', pointId:null, pointsRequest:0,
     shippingType:'selfShipping', shippingDt: shipDateStr(new Date()),
     city, query:'', typeFilter:filter, amount:1, busy:false, error:'', errorOrders:[], boxesUnconfirmed:false
   };
@@ -2606,8 +2607,8 @@ async function openSupplyShipment(clientId, orders, supplyId){
     st.supply = data.supply; st.trbxes = data.trbxes || []; st.orderIds = data.orderIds || [];
     if(data.supply.shippingType) st.shippingType = data.supply.shippingType;
     if(data.supply.shippingDt && data.supply.shippingDt >= shipDateStr(new Date())) st.shippingDt = data.supply.shippingDt;
-    if(data.supply.shippingPointId) st.pointId = data.supply.shippingPointId;
-    else { const d = shipGetDefault(); if(d){ st.pointId = d.id; if(d.city) st.city = d.city; } } // пункт по умолчанию — сразу выбран
+    if(data.supply.shippingPointId) st.pointId = Number(data.supply.shippingPointId);
+    else { const d = shipGetDefault(); if(d){ st.pointId = Number(d.id); if(d.city) st.city = d.city; } }
     st.amount = Math.min(Math.max(1, shipRoom()), 1);
     shipRender();
     shipLoadPoints();
@@ -2661,6 +2662,13 @@ function shipRender(){
 function shipSet(key, value, silent){
   const st = shipState; if(!st) return;
   st[key] = value;
+  if(key==='shippingDt'){ void shipLoadPoints(); return; }
+  if(key==='city'){
+    st.pointsRequest++;
+    st.points = null; st.pointsLoading = false; st.pointsError = '';
+    shipRenderPoints(); shipRenderFooter();
+    return;
+  }
   if(!silent){ shipRenderFooter(); }
 }
 function shipRenderBoxes(){
@@ -2765,19 +2773,23 @@ async function shipDeleteBoxes(){
 async function shipLoadPoints(){
   const st = shipState;
   if(!st || !st.supply) return;
+  const request = ++st.pointsRequest;
   const city = (st.city || '').trim();
-  if(!city){ st.pointsError = 'Укажите город'; shipRenderPoints(); return; }
-  st.pointsLoading = true; st.pointsError = ''; shipRenderPoints();
+  st.points = null;
+  st.pointsError = !city ? 'Укажите город' : !st.shippingDt ? 'Укажите дату отгрузки' : '';
+  st.pointsLoading = !st.pointsError;
+  shipRenderPoints(); shipRenderFooter();
+  if(st.pointsError) return;
   try{
-    const data = await supplyCall(st.clientId, 'shipping_points', {city, cargoType: st.supply.cargoType});
-    if(!shipState) return;
-    shipState.points = data.points || [];
+    const data = await supplyCall(st.clientId, 'shipping_points', {city, shippingDt:st.shippingDt, supplyId:st.supplyId});
+    if(shipState!==st || request!==st.pointsRequest) return;
+    st.points = data.points || [];
     try{ localStorage.setItem('sklad42_ship_city', city); }catch(e){}
   }catch(e){
-    if(!shipState) return;
-    shipState.points = []; shipState.pointsError = e.message;
+    if(shipState!==st || request!==st.pointsRequest) return;
+    st.pointsError = e.message;
   }
-  shipState.pointsLoading = false;
+  st.pointsLoading = false;
   shipRenderPoints(); shipRenderFooter();
 }
 function shipOnQuery(v){ if(!shipState) return; shipState.query = v; shipRenderPoints(); }
@@ -2792,14 +2804,14 @@ function shipFilteredPoints(){
   const words = (st.query || '').toLowerCase().split(/\s+/).filter(Boolean);
   const rec = st.supply ? st.supply.recommendedWhId : null;
   const list = (st.points || []).filter(p=>{
-    if(st.typeFilter==='pp' && p.officeType!=='pp') return false;
-    if(st.typeFilter==='sc' && p.officeType==='pp') return false;
+    if(st.typeFilter==='pp' && !SHIP_BOX_POINT_TYPES.has(p.officeType)) return false;
+    if(st.typeFilter==='sc' && SHIP_BOX_POINT_TYPES.has(p.officeType)) return false;
     const hay = (String(p.address) + ' ' + String(p.name) + ' ' + p.id).toLowerCase();
     return words.every(w=>hay.includes(w));
   });
   const rank = p => (p.id===st.pointId ? 0 : (p.id===rec ? 1 : 2));
-  const typeRank = {pp:0, sw:1, sc:2};
-  return list.sort((a,b)=> rank(a)-rank(b) || (typeRank[a.officeType]??9)-(typeRank[b.officeType]??9) || String(a.address).localeCompare(String(b.address), 'ru'));
+  const typeRank = {pp:0, sw:1, sc:2, pfc:3, gpp:4};
+  return list.sort((a,b)=>Number(a.available===false)-Number(b.available===false) || rank(a)-rank(b) || (typeRank[a.officeType]??9)-(typeRank[b.officeType]??9) || String(a.address).localeCompare(String(b.address), 'ru'));
 }
 // Пункт отгрузки «по умолчанию»: запоминается на этом компьютере и подставляется при каждой новой отгрузке
 function shipGetDefault(){
@@ -2827,6 +2839,8 @@ function shipPoint(){
 }
 function shipPickPoint(id){
   const st = shipState; if(!st) return;
+  const p = st.points?.find(point=>point.id===id);
+  if(!p || p.available===false){ toast('Пункт недоступен для этой поставки на выбранную дату'); return; }
   st.pointId = id;
   shipRenderPoints(); shipRenderFooter();
 }
@@ -2835,7 +2849,7 @@ function shipRenderPoints(){
   const listEl = document.getElementById('shipPointsList');
   if(!listEl || !st) return;
   const chips = document.getElementById('shipFilterChips');
-  if(chips) chips.innerHTML = [['all','Все'],['pp','ПВЗ'],['sc','СЦ и склады']].map(([k,t])=>
+  if(chips) chips.innerHTML = [['all','Все'],['pp','ПВЗ, ППТ и ПФЦ'],['sc','СЦ и склады']].map(([k,t])=>
     `<button class="btn ${st.typeFilter===k?'btn-accent':'btn-ghost'}" style="padding:5px 10px;font-size:12px" onclick="shipSetFilter('${k}')">${t}</button>`).join(' ');
   const selEl = document.getElementById('shipSelected');
   if(selEl){
@@ -2856,10 +2870,10 @@ function shipRenderPoints(){
   const shown = all.slice(0, 60);
   listEl.innerHTML = (shown.length ? shown.map(p=>`
       <label style="display:flex;gap:10px;align-items:flex-start;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer;${p.id===st.pointId?'background:var(--bg,#F3F0E8)':''}">
-        <input type="radio" name="shipPoint" ${p.id===st.pointId?'checked':''} onchange="shipPickPoint(${p.id})">
+        <input type="radio" name="shipPoint" ${p.id===st.pointId?'checked':''} ${p.available===false?'disabled':''} onchange="shipPickPoint(${p.id})">
         <div style="flex:1">
           <div style="font-size:13px;font-weight:600">${(d=>d&&d.id===p.id?'⭐ ':'')(shipGetDefault())}${escapeHtml(p.address)}</div>
-          <div style="font-size:11px;color:var(--ink-faint)">${SHIP_POINT_TYPES[p.officeType]||escapeHtml(p.officeType)} · №${p.id}${p.fulfillment?' · фулфилмент в СЦ':''}${p.id===rec?' · <span style="color:var(--accent);font-weight:700">★ рекомендует WB для этой поставки</span>':''}</div>
+          <div style="font-size:11px;color:var(--ink-faint)">${SHIP_POINT_TYPES[p.officeType]||escapeHtml(p.officeType)} · №${p.id}${p.fulfillment?' · фулфилмент в СЦ':''}${p.available===false?' · недоступен на выбранную дату':p.id===rec?' · <span style="color:var(--accent);font-weight:700">★ рекомендует WB для этой поставки</span>':''}</div>
         </div>
       </label>`).join('') : `<div style="padding:14px;font-size:13px;color:var(--ink-faint)">Ничего не найдено — измените запрос, тип пункта или город.</div>`)
     + (all.length > shown.length ? `<div style="padding:10px 12px;font-size:12px;color:var(--ink-faint)">Показаны первые ${shown.length} из ${all.length} — уточните адрес в поиске.</div>` : '');
@@ -2868,12 +2882,15 @@ function shipRenderPoints(){
 // ----- проверка и передача в доставку -----
 function shipValidate(){
   const st = shipState;
-  if(!st.pointId) return 'Выберите пункт отгрузки.';
   if(!st.shippingDt) return 'Укажите дату отгрузки.';
   if(st.shippingDt < shipDateStr(new Date())) return 'Дата отгрузки не может быть в прошлом.';
-  const p = shipPoint();
-  if(p && p.officeType==='pp' && st.supply.isPickupPointShipmentAllowed === false) return 'Эту поставку нельзя отгрузить в ПВЗ (ограничения по товарам) — выберите СЦ или склад.';
-  if(p && (p.officeType==='pp' || p.fulfillment) && st.trbxes.length < 1) return 'Для отгрузки в этот пункт нужно создать грузоместа (минимум одно) и наклеить QR на короб — иначе WB не примет поставку.';
+  if(st.pointsLoading) return 'WB проверяет доступность пунктов отгрузки.';
+  if(!st.points) return 'Загрузите пункты отгрузки на выбранную дату.';
+  if(!st.pointId) return 'Выберите пункт отгрузки.';
+  const p = st.points.find(point=>point.id===st.pointId);
+  if(!p || p.available===false) return 'Пункт недоступен на выбранную дату. Выберите другой пункт или дату.';
+  if(p.officeType==='pp' && st.supply.isPickupPointShipmentAllowed === false) return 'Эту поставку нельзя отгрузить в ПВЗ (ограничения по товарам) — выберите СЦ или склад.';
+  if((SHIP_BOX_POINT_TYPES.has(p.officeType) || p.fulfillment) && st.trbxes.length < 1) return 'Для отгрузки в этот пункт нужно создать грузоместа (минимум одно) и наклеить QR на короб — иначе WB не примет поставку.';
   return '';
 }
 function shipRenderFooter(){

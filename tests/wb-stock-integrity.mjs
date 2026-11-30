@@ -225,10 +225,40 @@ assert.equal(await manualReturn(requestId,'defect'),false);
 assert.equal(await qty('A','BRAK'),6);
 assert.equal(await qty('A'),96);
 console.log('Postgres: reservations, deduction, changed BOM, cancellation, duplicate retries, defect, legacy regular return, rollback, cron functions');
-for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-supply-return-ts']){
+for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-supply-return-ts','wb-supply-ts']){
   const src=fs.readFileSync('supabase/functions/'+slug+'/index.ts','utf8');
   const result=ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},reportDiagnostics:true});
   assert.equal(result.diagnostics.length,0);
+  if(slug==='wb-supply-ts'){
+    const requests=[];
+    const db={auth:{getUser:async token=>({data:{user:token==='staff'?{id:'staff'}:null}})},
+      rpc:async()=>({data:true}),from:()=>({select:()=>({eq:()=>({single:async()=>({data:{wb_key:'unused-live-key'}})})})})};
+    const sandbox={exports:{},require:()=>({createClient:()=>db}),Deno:{env:{get:key=>({SUPABASE_URL:'https://invalid.example',WMS_WB_TEST_TOKEN:'sandbox-only'})[key]}},Response,Request,URL,URLSearchParams,
+      fetch:async(url,options)=>{
+        assert.equal(options.headers.Authorization,'sandbox-only');
+        const parsed=new URL(url);
+        assert.equal(parsed.hostname,'marketplace-api-sandbox.wildberries.ru');
+        assert.equal(parsed.pathname,'/api/marketplace/v3/fbs/supplies/WB-GI-123/shipping-points');
+        assert.equal(parsed.searchParams.get('city'),'Москва');
+        assert.equal(parsed.searchParams.get('officeType'),'sc,sw,pp,pfc,gpp');
+        assert.equal(parsed.searchParams.has('cargoType'),false);
+        requests.push(parsed.searchParams.get('shippingDt'));
+        return Response.json({shippingPoints:[{id:7,officeType:'pfc',available:true},{id:8,officeType:'pp',available:false}]});
+      }};
+    vm.runInNewContext(result.outputText,sandbox);
+    const invoke=(body,token='staff')=>sandbox.exports.default.fetch(new Request('https://invalid.example',{
+      method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify({clientId:'c',action:'shipping_points',city:'Москва',...body})}));
+    assert.equal((await invoke({},'anonymous')).status,401);
+    assert.match((await (await invoke({shippingDt:'2026-11-30'})).json()).error,/Выберите поставку/);
+    assert.equal(requests.length,0);
+    const reply=await (await invoke({supplyId:'WB-GI-123',shippingDt:'2026-11-30'})).json();
+    assert.deepEqual(reply.points.map(point=>[point.id,point.officeType,point.available]),[[7,'pfc',true],[8,'pp',false]]);
+    await invoke({supplyId:'WB-GI-123'});
+    assert.equal(requests[0],'2026-11-30');
+    assert.match(requests[1],/^\d{4}-\d{2}-\d{2}$/);
+    console.log('WB shipping mock: supply/date/city query, point types, availability and existing authorization');
+    continue;
+  }
   if(slug==='wb-supply-return-ts'){
     const requestBatches=[], savedBatches=[];
     let ambiguous=false;
