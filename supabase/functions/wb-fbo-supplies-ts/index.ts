@@ -29,10 +29,10 @@ const detailFields = [
   ...supplyFields, "warehouseName", "actualWarehouseName", "transitWarehouseName",
   "quantity", "unloadingQuantity", "acceptedQuantity", "readyForSaleQuantity",
   "depersonalizedQuantity", "discrepancies", "correctedQuantity", "acceptanceCost",
-  "paidAcceptanceCoefficient", "rejectReason",
+  "paidAcceptanceCoefficient", "rejectReason", "storageCoef", "deliveryCoef",
 ];
 const goodsFields = [
-  "barcode", "vendorCode", "nmID", "needKiz", "techSize", "color",
+  "barcode", "vendorCode", "nmID", "needKiz", "techSize", "color", "tnved",
   "quantity", "unloadingQuantity", "acceptedQuantity", "readyForSaleQuantity", "correctedQuantity",
 ];
 

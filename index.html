@@ -350,27 +350,32 @@
   .fbo-table th,.fbo-table td{padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap;}
   .fbo-table th{color:var(--ink-soft);font-size:12px;background:var(--bg);}
   .fbo-table tbody tr:last-child td{border-bottom:0;}
-  .fbo-table .status,.fbo-dialog .status{display:inline-block;margin:0;}
+  .fbo-table .status,.fbo-supply .status{display:inline-block;margin:0;}
   .fbo-link{background:none;border:0;padding:0;color:var(--ink);font-size:13px;font-weight:700;cursor:pointer;}
   .fbo-link:hover{text-decoration:underline;}
   .fbo-muted{font-size:12px;color:var(--ink-soft);}
   .fbo-message,.fbo-list-footer{padding:12px 14px;font-size:13px;}
   .fbo-message[role="alert"]{color:var(--warn);margin-bottom:10px;}
   .fbo-list-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--ink-soft);}
-  .fbo-dialog{width:min(940px,calc(100vw - 24px));max-height:90vh;max-height:90dvh;padding:0;border:1px solid var(--line);border-radius:14px;color:var(--ink);background:var(--panel);}
-  .fbo-dialog::backdrop{background:#1C1B1980;}
-  .fbo-dialog-head{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px 20px 12px;}
-  .fbo-dialog-head h2{margin:3px 0 6px;}
-  .fbo-dialog-nav{display:flex;gap:6px;flex-wrap:wrap;padding:0 20px 12px;border-bottom:1px solid var(--line);}
-  .fbo-dialog-nav [hidden]{display:none;}
-  .fbo-dialog-nav [aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink);}
-  .fbo-dialog-body{padding:16px 20px 20px;}
+  .fbo-supply-head{margin:14px 0;}
+  .fbo-supply-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .fbo-supply-title h1{margin:0;}
+  .fbo-supply-overview{padding:16px;margin-bottom:16px;}
+  .fbo-supply-nav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px;}
+  .fbo-supply-nav [aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink);}
+  .fbo-supply-body{padding:12px 16px;}
+  .fbo-supply-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+  .fbo-supply-tools[hidden]{display:none;}
+  .fbo-supply-tools input{max-width:100%;width:310px;min-width:0;}
+  .fbo-package-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);}
+  .fbo-package-row details{flex:1;min-width:min(100%,240px);}
+  .fbo-supply-note{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);}
   .fbo-metrics,.fbo-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;}
   .fbo-metrics div,.fbo-fields div{padding:10px 12px;background:var(--bg);border-radius:8px;}
   .fbo-metrics span,.fbo-fields dt{font-size:12px;color:var(--ink-soft);}
   .fbo-metrics strong{display:block;font-size:22px;}
   .fbo-fields dd{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere;}
-  .fbo-package{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;}
+  .fbo-package{padding:10px 0;font-size:13px;}
   .fbo-package summary{cursor:pointer;overflow-wrap:anywhere;}
   .fbo-package summary span{margin-left:8px;}
 
@@ -812,6 +817,7 @@
       </section>
 
       <section class="section" id="tab-fbo">
+        <div id="fboListView">
         <div class="page-head">
           <div><h1>Поставки ФБО WB</h1><p>Отгрузки на склады Wildberries</p></div>
           <button class="btn btn-accent" id="fboRefresh" type="button">Обновить из WB</button>
@@ -830,18 +836,28 @@
           <span id="fboListInfo" class="fbo-muted" role="status"></span>
         </div>
         <div id="fboList"></div>
-        <dialog class="fbo-dialog" id="fboDialog" aria-labelledby="fboDetailTitle">
-          <div class="fbo-dialog-head">
-            <div><div class="fbo-muted" id="fboDetailClient"></div><h2 id="fboDetailTitle"></h2><div id="fboDetailStatus"></div></div>
-            <form method="dialog"><button class="btn btn-ghost" autofocus>Закрыть</button></form>
+        </div>
+        <div class="fbo-supply" id="fboSupplyView" aria-labelledby="fboDetailTitle" hidden>
+          <button type="button" class="btn btn-ghost" id="fboBack">← Назад к поставкам</button>
+          <div class="fbo-supply-head">
+            <div class="fbo-supply-title"><h1 id="fboDetailTitle" tabindex="-1"></h1><div id="fboDetailStatus"></div></div>
+            <div class="fbo-muted" id="fboDetailClient"></div>
           </div>
-          <nav class="fbo-dialog-nav" aria-label="Данные поставки">
-            <button class="btn btn-ghost" type="button" data-fbo-section="details">Обзор</button>
+          <div class="panel fbo-supply-overview" id="fboDetailOverview"></div>
+          <nav class="fbo-supply-nav" aria-label="Данные поставки">
             <button class="btn btn-ghost" type="button" data-fbo-section="goods">Товары</button>
-            <button class="btn btn-ghost" type="button" id="fboPackageTab" data-fbo-section="package">Упаковка</button>
+            <button class="btn btn-ghost" type="button" data-fbo-section="package">Упаковка и печать ШК</button>
+            <button class="btn btn-ghost" type="button" data-fbo-section="pass">Пропуск</button>
+            <button class="btn btn-ghost" type="button" data-fbo-section="declarations">ДТ</button>
           </nav>
-          <div class="fbo-dialog-body" id="fboDetailBody"></div>
-        </dialog>
+          <div class="panel fbo-supply-body">
+            <div class="fbo-supply-tools" id="fboGoodsTools">
+              <input type="search" class="search" id="fboGoodsSearch" aria-label="Поиск по товарам" placeholder="Штрихкод, артикул WB или продавца">
+              <button type="button" class="btn btn-ghost" id="fboGoodsExport">Скачать загруженные товары в Excel</button>
+            </div>
+            <div id="fboDetailBody"></div>
+          </div>
+        </div>
       </section>
 
       <!-- FBS ORDERS -->
@@ -1135,7 +1151,7 @@
 <script src="js/17-ozon-products.js?v=20261122c"></script>
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261122c"></script>
-<script src="js/20-wb-fbo.js?v=20261130-wb-fbo"></script>
+<script src="js/20-wb-fbo.js?v=20261130-wb-fbo-workspace"></script>
 <script src="js/15-init.js?v=20261128-fast-wb-orders"></script>
 </body>
 </html>
