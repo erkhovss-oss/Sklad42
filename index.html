@@ -369,6 +369,9 @@
   .fbo-supply-tools input{max-width:100%;width:310px;min-width:0;}
   .fbo-package-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);}
   .fbo-package-row details{flex:1;min-width:min(100%,240px);}
+  .fbo-package-list-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;}
+  .fbo-package-list-head label,.fbo-package-choice{display:inline-flex;align-items:center;gap:6px;min-height:32px;}
+  .fbo-package-list-head input,.fbo-package-choice input{width:16px;height:16px;accent-color:var(--accent);}
   .fbo-supply-note{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);}
   .fbo-metrics,.fbo-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;}
   .fbo-metrics div,.fbo-fields div{padding:10px 12px;background:var(--bg);border-radius:8px;}
@@ -855,6 +858,11 @@
               <input type="search" class="search" id="fboGoodsSearch" aria-label="Поиск по товарам" placeholder="Штрихкод, артикул WB или продавца">
               <button type="button" class="btn btn-ghost" id="fboGoodsExport">Скачать загруженные товары в Excel</button>
             </div>
+            <div class="fbo-supply-tools" id="fboPackageTools" hidden>
+              <input type="search" class="search" id="fboPackageSearch" aria-label="Поиск по коробам" placeholder="Номер короба, штрихкод или артикул">
+              <a class="btn btn-ghost" href="https://seller.wildberries.ru/supplies-management/all-supplies" target="_blank" rel="noopener noreferrer">Открыть поставки в WB</a>
+              <button type="button" class="btn btn-ghost" id="fboPackageRefresh">Обновить короба</button>
+            </div>
             <div id="fboDetailBody"></div>
           </div>
         </div>
@@ -1151,7 +1159,7 @@
 <script src="js/17-ozon-products.js?v=20261122c"></script>
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261122c"></script>
-<script src="js/20-wb-fbo.js?v=20261130-wb-fbo-workspace"></script>
+<script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
 <script src="js/15-init.js?v=20261128-fast-wb-orders"></script>
 </body>
 </html>
