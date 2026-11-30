@@ -370,6 +370,13 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const orders=new Map();
     const historyCursors=[];
     const statusRequests=[];
+    const statusRows=[
+      {order_id:30,supplier_status:'complete',wb_status:'waiting',order_created_at:new Date().toISOString()},
+      {order_id:31,supplier_status:'complete',wb_status:null,order_created_at:new Date().toISOString()},
+      {order_id:32,supplier_status:'complete',wb_status:'sold',order_created_at:new Date().toISOString()},
+      {order_id:33,supplier_status:'complete',wb_status:'waiting',order_created_at:new Date(Date.now()-31*86400000).toISOString()},
+      {order_id:34,supplier_status:'new',wb_status:'waiting',order_created_at:new Date().toISOString()},
+    ];
     let upstream=0, pushes=0, deductions=0, sentKiz;
     let supplierStatus="new", wbStatus=null, wbRequiresKiz=true, currentKiz=null;
     let remoteStatus, deductError, patchStatus=409, attachedOrderIds=[];
@@ -388,12 +395,31 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
       auth:{getUser:async()=>({data:{user:{id:'staff-auth'}}})},
       from:(table)=>{
         let requested, filterColumn, supplyUpdate;
+        let statusFilter, statusPatch;
+        const filters={};
         const query={
           then:resolve=>Promise.resolve({data:filterColumn==='wb_supply_id' ? [{wb_supply_id:'matching'}] :
             requested?.filter(id=>orders.has(id)).map(id=>({order_id:id,wb_warehouse_id:chosenWarehouse}))}).then(resolve),
-          eq:(field,value)=>{if(field==='id'&&supplyUpdate) closedSupplies.push(value);return query;},
-          in:(field,ids)=>{requested=ids;filterColumn=field;return query;}, not:()=>query, is:()=>query,
-          or:()=>query, select:()=>query, order:()=>query, limit:async()=>({data:table==='wb_supplies'?candidateSupplies:pendingRows}),
+          eq:(field,value)=>{if(field==='id'&&supplyUpdate) closedSupplies.push(value);filters[field]=value;return query;},
+          in:(field,ids)=>{requested=ids;filterColumn=field;return query;}, not:()=>query,
+          is:(field,value)=>{filters[field]=value;return query;},
+          or:(filter)=>{statusFilter=filter;return query;},
+          range:async(from,to)=>{
+            const match=statusFilter.match(/^supplier_status\.not\.in\.\(cancel,complete\),and\(supplier_status\.eq\.complete,order_created_at\.gte\.([^,]+),or\(wb_status\.is\.null,wb_status\.not\.in\.\(([^)]+)\)\)\)$/);
+            assert.ok(match,statusFilter);
+            const [,cutoff,terminal]=match;
+            return {data:statusRows.filter(row=>row.supplier_status!=='cancel' && (row.supplier_status!=='complete' ||
+              (row.order_created_at>=cutoff && !terminal.split(',').includes(row.wb_status)))).slice(from,to+1).map(row=>({...row}))};
+          },
+          select:()=>{
+            if(!statusPatch) return query;
+            const row=statusRows.find(row=>row.order_id===filters.order_id &&
+              row.supplier_status===filters.supplier_status && row.wb_status===filters.wb_status);
+            if(!row) return {data:[]};
+            Object.assign(row,statusPatch);
+            return {data:[{order_id:row.order_id}]};
+          },
+          order:()=>query, limit:async()=>({data:table==='wb_supplies'?candidateSupplies:pendingRows}),
           maybeSingle:async()=>({data: table==='wb_orders'
             ? {order_id:1,requires_kiz:wbRequiresKiz,supplier_status:supplierStatus,wb_status:wbStatus,wb_supply_id:assignedSupply,wb_warehouse_id:chosenWarehouse,kiz_code:currentKiz}
             : table==='wb_fbs_stock_operations' ? {state:'deducted',items:[{warehouse:'MAIN'}]}
@@ -414,7 +440,10 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
         update:(patch)=>{
           supplyUpdate=table==='wb_supplies' && patch.status==='closed';
           if(patch.kiz_status) verdictUpdates.push(patch);
-          if(patch.wb_status){ cancellationUpdates.push(patch); wbStatus=patch.wb_status; supplierStatus=patch.supplier_status; }
+          if(patch.wb_status){
+            if(['sorted','sold'].includes(patch.wb_status)) statusPatch=patch;
+            else { cancellationUpdates.push(patch); wbStatus=patch.wb_status; supplierStatus=patch.supplier_status; }
+          }
           return query;
         },
       }; },
@@ -450,6 +479,15 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
           const ids=JSON.parse(init.body).orders;
           statusRequests.push(...ids);
           if(ids.length===1 && ids[0]===1) return Response.json({orders:remoteStatus ? [remoteStatus] : []});
+          if(ids.includes(30)){
+            statusRows.find(row=>row.order_id===34).supplier_status='confirm';
+            return Response.json({orders:[
+              {id:30,supplierStatus:'complete',wbStatus:'sorted'},
+              {id:31,supplierStatus:'complete',wbStatus:'sold'},
+              {id:32,supplierStatus:'complete',wbStatus:'sorted'},
+              {id:34,supplierStatus:'new',wbStatus:'sorted'},
+            ]});
+          }
           return Response.json({orders:[{id:20,supplierStatus:'complete',wbStatus:'sold'},
             {id:22,supplierStatus:'cancel',wbStatus:'canceled'}]});
         }
@@ -496,6 +534,16 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(orders.get(20).wb_supply_id,'synthetic');
     assert.equal(orders.get(22).supplier_status,'cancel');
     assert.equal(orders.has(23),false);
+    const synced=await (await invoke(h,{action:'sync_order_statuses'})).json();
+    assert.deepEqual(statusRequests.slice(3),[30,31,34]);
+    assert.equal(synced.total,3);
+    assert.deepEqual(synced.changed,[
+      {orderId:30,supplierStatus:'complete',wbStatus:'sorted'},
+      {orderId:31,supplierStatus:'complete',wbStatus:'sold'},
+    ]);
+    assert.deepEqual(statusRows.map(row=>row.wb_status),['sorted','sold','sold','waiting','waiting']);
+    assert.equal(statusRows.find(row=>row.order_id===34).supplier_status,'confirm');
+    assert.equal(pushes,1);
     const staff={Authorization:'Bearer staff-test'};
     const deduction={action:'deduct_fbs',orderId:1,warehouse:'MAIN',sku:'A'};
     assert.equal((await invoke(staff,deduction)).status,200);

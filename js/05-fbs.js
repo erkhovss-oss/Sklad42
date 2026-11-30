@@ -632,7 +632,7 @@ setTimeout(fbsInitHeader, 800); // на случай, если вкладка д
 // ready_for_pickup, sold, canceled_by_client, declined_by_client, canceled, defect и т.д.).
 const FBS_WB_CANCELED = new Set(['canceled','canceled_by_client','declined_by_client']);
 const FBS_WB_FINAL = new Set(['sold',...FBS_WB_CANCELED,'defect']);
-const FBS_STATUS_STALE_DAYS = 30; // WB отдаёт статусы только по заказам за последние 30 дней — у более старых итог уже не узнать
+const FBS_STATUS_STALE_DAYS = 30; // Период отображения незавершённых заказов во вкладке «В доставке»
 const FBS_ARCHIVE_DAYS = 90;      // «Завершённые» хранятся 3 месяца, затем уходят в «Архив» (как в кабинете WB)
 const FBS_TABS = [
   {key:'new',      label:'Новые',       badge:true},
@@ -649,6 +649,7 @@ const FBS_WB_STATUS_LABELS = {
   postponed_delivery:['Доставка отложена','assembling'],
   accepted_by_carrier:['У перевозчика','planned'],
   sent_to_carrier:['Передан перевозчику','planned'],
+  delivering_by_carrier:['В пути со службой доставки','planned'],
   sold:['Продан','assembled'],
   canceled_by_client:['Отказ покупателя (возврат)','overdue'],
   declined_by_client:['Отменён покупателем','overdue'],
@@ -683,7 +684,12 @@ function fbsStatusBadge(o){
 function fbsGroupSummary(orders){
   const cnt = {};
   orders.forEach(o=>{ const k = o.wbStatus || '?'; cnt[k] = (cnt[k]||0) + 1; });
-  return [['sold','продано'],['canceled_by_client','отказов'],['declined_by_client','отменено покупателем'],['defect','брак'],['ready_for_pickup','в ПВЗ'],['sorted','отсортировано'],['waiting','ждут приёмки']]
+  return [
+    ['sold','продано'],['canceled_by_client','отказов'],['declined_by_client','отменено покупателем'],
+    ['defect','брак'],['ready_for_pickup','в ПВЗ'],['sorted','отсортировано'],
+    ['postponed_delivery','доставка отложена'],['sent_to_carrier','переданы перевозчику'],
+    ['accepted_by_carrier','у перевозчика'],['delivering_by_carrier','в пути с перевозчиком'],['waiting','ждут приёмки']
+  ]
     .filter(([k])=>cnt[k]).map(([k,t])=>`${t}: ${cnt[k]}`).join(' · ');
 }
 function renderFbsCancelList(rows, clientId){
@@ -762,6 +768,7 @@ function setFbsView(view){
     pageSizeSelect.style.display = ['complete','done','archive'].includes(view) ? '' : 'none';
     pageSizeSelect.value = String(fbsCompletePageSize);
   }
+  if(view==='complete') void loadFbsSupplyDates();
   renderFbsBody();
   if(isFbsHistoryView()) void loadFbsOrderHistory();
 }
@@ -776,8 +783,10 @@ function renderFbsOrders(){
   if(Date.now()-fbsActiveLoad.updatedAt>=30000) void loadActiveFbsOrders();
 }
 async function refreshFbsOrders(){
+  const supplyDates = fbsView==='complete' ? loadFbsSupplyDates() : null;
   await loadActiveFbsOrders();
   if(isFbsHistoryView()) await loadFbsOrderHistory();
+  await supplyDates;
 }
 async function syncFbsOrderStatuses(){
   const clientId = document.getElementById('fbsClientSelect').value;
@@ -907,6 +916,7 @@ function fbsSupplyWarehouseLabel(orders){
     return `Склад WB ${id}${name ? ' — '+name : ''}${type ? ' ('+type+')' : ''}`;
   }).join(' · ');
 }
+const fbsSupplyDateFormat = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Moscow'});
 function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
   if(!rows.length) return '';
   const groups = {};
@@ -916,6 +926,9 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
     if(!groups[key]){ groups[key] = { supplyId: o.wbSupplyId, clientName: o.clientName, orders: [] }; order.push(key); }
     groups[key].orders.push(o);
   });
+  const groupByDate = fbsView==='complete';
+  const closedAt = key=>fbsSupplyClosedAt.get(groups[key].supplyId);
+  if(groupByDate) order.sort((a,b)=>(closedAt(b) ?? 0)-(closedAt(a) ?? 0));
   let pageOrder = order;
   let paginationHtml = '';
   if(page && pageSize){
@@ -938,18 +951,31 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
       </div>
     `;
   }
+  let previousDay;
   return `<div>${pageOrder.map(key=>{
     const g = groups[key];
+    let dateHeading = '';
+    if(groupByDate){
+      const closed = closedAt(key);
+      const day = closed!==undefined ? fbsSupplyDateFormat.format(closed) : '';
+      if(day!==previousDay){
+        const label = day ? `${day} · МСК` : fbsSupplyDatesReady ? 'Дата передачи не указана' :
+          fbsSupplyDatesPromise ? 'Загружаем даты передачи…' : 'Не удалось загрузить даты передачи';
+        dateHeading = `<h3 class="eyebrow" style="margin:16px 0 8px">${escapeHtml(label)}</h3>`;
+        previousDay = day;
+      }
+    }
     const isExpanded = !!expandedFbsSupplyIds[key];
+    const summary = isDelivered ? fbsGroupSummary(g.orders) : '';
     const missingKizInGroup = g.orders.filter(kizIsMissing).length;
     const outOfStockInGroup = g.orders.filter(o=>o.outOfStock).length;
-    return `
+    return `${dateHeading}
       <div class="panel" style="margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:10px">
           <div style="cursor:pointer;flex:1" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">
             <div style="font-weight:600;font-size:14px">${g.supplyId ? 'Поставка ' + escapeHtml(g.supplyId) : 'Без номера поставки'}${!clientId?` · ${escapeHtml(g.clientName)}`:''}</div>
             <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(fbsSupplyWarehouseLabel(g.orders))}</div>
-            <div style="font-size:12px;color:var(--ink-faint)">${g.orders.length} заказ(ов)${isDelivered && fbsGroupSummary(g.orders) ? ' · ' + fbsGroupSummary(g.orders) : ''}${missingKizInGroup?` · ⚠ КИЗ не привязан: ${missingKizInGroup}`:''}${outOfStockInGroup?` · ❌ нет на складе: ${outOfStockInGroup}`:''}</div>
+            <div style="font-size:12px;color:var(--ink-faint)">${g.orders.length} заказ(ов)${summary ? ' · ' + summary : ''}${missingKizInGroup?` · ⚠ КИЗ не привязан: ${missingKizInGroup}`:''}${outOfStockInGroup?` · ❌ нет на складе: ${outOfStockInGroup}`:''}</div>
           </div>
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadSupplyBarcode('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">📥 QR поставки</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="event.stopPropagation();printSupplyBoxQr('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">🖨 QR грузомест</button>` : ''}
@@ -3821,9 +3847,37 @@ function printFbsSticker(orderId){
 }
 const fbsActiveLoad = {ready:false,error:false,promise:null,updatedAt:0};
 const fbsHistoryLoad = {ready:false,error:false,promise:null};
+let fbsSupplyClosedAt = new Map();
+let fbsSupplyDatesReady = false;
+let fbsSupplyDatesPromise = null;
 const isFbsHistoryView = ()=>fbsView!=='new' && fbsView!=='confirm';
 const isHistoricalFbsOrder = order=>['cancel','complete'].includes(order.supplierStatus);
 
+async function fetchFbsSupplyDates(){
+  const dates = new Map();
+  const pageSize = 1000;
+  for(let from=0;;from+=pageSize){
+    const {data,error} = await sb.from('wb_supplies').select('id,closed_at').not('closed_at','is',null)
+      .order('id').range(from,from+pageSize-1);
+    if(error) throw error;
+    for(const supply of data||[]){
+      const timestamp = Date.parse(supply.closed_at);
+      if(Number.isFinite(timestamp)) dates.set(supply.id,timestamp);
+    }
+    if(!data || data.length<pageSize) break;
+  }
+  fbsSupplyClosedAt = dates;
+  fbsSupplyDatesReady = true;
+}
+function loadFbsSupplyDates(){
+  if(!fbsSupplyDatesPromise){
+    fbsSupplyDatesPromise = fetchFbsSupplyDates().catch(console.error).finally(()=>{
+      fbsSupplyDatesPromise = null;
+      if(fbsView==='complete' && !fbsAssemblyScreenOpen()) tryRealtimeRender('wb');
+    });
+  }
+  return fbsSupplyDatesPromise;
+}
 async function loadFbsOrders(){
   await loadActiveFbsOrders();
   await loadFbsOrderHistory();
