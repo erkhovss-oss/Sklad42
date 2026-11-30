@@ -86,17 +86,17 @@ const list = await (await invoke({action:'list',offset:1000})).json();
 assert.deepEqual(list,{rows:[{supplyID:null,preorderID:21,statusID:1},{supplyID:22,preorderID:23,statusID:4}],nextOffset:null});
 assert.deepEqual(requests.at(-1),['/api/v1/supplies','?limit=1000&offset=1000','POST','{}']);
 
-upstreamBody = {warehouseName:'Коледино',quantity:12,acceptedQuantity:11,phone:'private'};
+upstreamBody = {warehouseName:'Коледино',quantity:12,acceptedQuantity:11,storageCoef:'170',deliveryCoef:'175',phone:'private'};
 assert.deepEqual(await (await invoke({action:'details',id:21,isPreorderID:true})).json(),{
-  detail:{warehouseName:'Коледино',quantity:12,acceptedQuantity:11}
+  detail:{warehouseName:'Коледино',quantity:12,acceptedQuantity:11,storageCoef:'170',deliveryCoef:'175'}
 });
 assert.deepEqual(requests.at(-1),['/api/v1/supplies/21','?isPreorderID=true','GET',undefined]);
 
-upstreamBody = Array.from({length:100},(_,i)=>({barcode:String(i),quantity:1,needKiz:true}));
+upstreamBody = Array.from({length:100},(_,i)=>({barcode:String(i),quantity:1,needKiz:true,tnved:'6204430000'}));
 const goods = await (await invoke({action:'goods',id:22,offset:100})).json();
 assert.equal(goods.nextOffset,200);
 assert.equal(goods.rows.length,100);
-assert.deepEqual(goods.rows[0],{barcode:'0',needKiz:true,quantity:1});
+assert.deepEqual(goods.rows[0],{barcode:'0',needKiz:true,tnved:'6204430000',quantity:1});
 assert.deepEqual(requests.at(-1),['/api/v1/supplies/22/goods','?limit=100&offset=100&isPreorderID=false','GET',undefined]);
 
 upstreamBody = [{packageId:'123',packageCode:'box-1',quantity:2,barcodes:[{barcode:'0012',quantity:2}]}];

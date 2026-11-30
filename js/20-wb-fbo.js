@@ -20,9 +20,8 @@ let fboOpenSupply = null;
 function clearFboTab(){
   fboListCache.clear();
   fboPage = 0;
-  fboOpenSupply = null;
-  if(fboById('fboDialog').open) fboById('fboDialog').close();
-  for(const id of ['fboList','fboDetailBody','fboDetailClient','fboDetailTitle','fboListInfo']){
+  closeFboSupply();
+  for(const id of ['fboList','fboDetailBody','fboDetailOverview','fboDetailClient','fboDetailTitle','fboDetailStatus','fboListInfo']){
     fboById(id).textContent = '';
   }
 }
@@ -49,6 +48,7 @@ async function fboRequest(body){
   return data;
 }
 function renderFboTab(){
+  if(fboOpenSupply) return;
   const select = fboById('fboClient');
   const previous = select.value;
   select.replaceChildren(...clients.filter(client=>client.wbConnected)
@@ -145,27 +145,55 @@ function renderFboList(){
       ${older}
     </div>` : older ? `<div class="fbo-list-footer">${older}</div>` : '');
   list.querySelectorAll('[data-fbo-row]').forEach(button=>button.addEventListener('click',()=>{
-    openFboSupply(clientId,page[Number(button.dataset.fboRow)]);
+    openFboSupply(clientId,page[Number(button.dataset.fboRow)],button);
   }));
 }
 
-function openFboSupply(clientId, row){
+function openFboSupply(clientId, row, trigger){
   const ref = fboSupplyRef(row);
   if(!ref) return;
-  fboOpenSupply = { ...ref, clientId, row, tab:'details', sections:{} };
-  renderFboSupply();
-  fboById('fboDialog').showModal();
-  void loadFboSupplySection();
+  fboOpenSupply = { ...ref, clientId, row, tab:'goods', sections:{}, trigger };
+  fboById('fboGoodsSearch').value = '';
+  fboById('fboListView').hidden = true;
+  fboById('fboSupplyView').hidden = false;
+  const title = fboById('fboDetailTitle');
+  title.textContent = `${ref.isPreorderID?'Заявка':'Поставка'} №${ref.id}`;
+  fboById('fboDetailClient').textContent = clients.find(client=>client.id===clientId)?.name || '';
+  title.focus();
+  void loadFboSupplySection('details');
+  selectFboSupplyTab('goods');
 }
-async function loadFboSupplySection(append = false){
+function closeFboSupply(restoreFocus = false){
+  const trigger = fboOpenSupply?.trigger;
+  fboOpenSupply = null;
+  fboById('fboSupplyView').hidden = true;
+  fboById('fboListView').hidden = false;
+  if(restoreFocus){
+    if(trigger?.isConnected) trigger.focus();
+    else fboById('fboSearch').focus();
+  }
+}
+function selectFboSupplyTab(tab){
   const supply = fboOpenSupply;
-  const tab = supply.tab;
+  supply.tab = tab;
+  fboById('fboSupplyView').querySelectorAll('[data-fbo-section]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.fboSection===tab));
+  });
+  const section = supply.sections[tab];
+  if((tab==='goods' || (tab==='package' && !supply.isPreorderID)) && !section?.ready && !section?.loading){
+    void loadFboSupplySection(tab);
+  }else renderFboSupplyPanel();
+}
+async function loadFboSupplySection(tab, append = false){
+  const supply = fboOpenSupply;
+  if(!supply) return;
   const section = supply.sections[tab] ||= { rows:[], nextOffset:null };
   if(section.loading || (append && section.nextOffset===null)) return;
   section.loading = true;
   section.error = '';
   section.retryAppend = append;
-  renderFboSupply();
+  const render = tab==='details' ? renderFboSupplyOverview : renderFboSupplyPanel;
+  render();
   try{
     const {clientId,id,isPreorderID} = supply;
     const data = await fboRequest({ action:tab, clientId, id, isPreorderID, offset:append?section.nextOffset:0 });
@@ -177,75 +205,163 @@ async function loadFboSupplySection(append = false){
     section.error = error.message;
   }finally{
     section.loading = false;
-    if(fboOpenSupply===supply) renderFboSupply();
+    if(fboOpenSupply===supply && (tab==='details' || tab===supply.tab)) render();
   }
 }
-function renderFboSupply(){
-  const supply = fboOpenSupply;
-  if(!supply) return;
-  const details = supply.sections.details?.detail;
-  const section = supply.sections[supply.tab];
-  fboById('fboDetailTitle').textContent = `${supply.isPreorderID?'Заявка':'Поставка'} №${supply.id}`;
-  fboById('fboDetailClient').textContent = clients.find(client=>client.id===supply.clientId)?.name || '';
-  fboById('fboDetailStatus').innerHTML = fboStatusBadge(details?.statusID ?? supply.row.statusID);
-  fboById('fboPackageTab').hidden = supply.isPreorderID;
-  fboById('fboDialog').querySelectorAll('[data-fbo-section]').forEach(button=>{
-    button.setAttribute('aria-pressed',String(button.dataset.fboSection===supply.tab));
-  });
-  const content = fboById('fboDetailBody');
-  const error = section?.error
-    ? `<div class="fbo-message" role="alert">${escapeHtml(section.error)} <button class="btn btn-ghost" data-fbo-detail="retry">Повторить</button></div>` : '';
-  const loading = section?.loading ? '<p class="fbo-message" role="status">Загрузка данных WB…</p>' : '';
-  let sectionHtml = '';
-  if(section?.ready){
-    if(supply.tab==='details') sectionHtml = renderFboSupplyDetails(section.detail);
-    else if(supply.tab==='goods') sectionHtml = renderFboSupplyGoods(section);
-    else sectionHtml = renderFboSupplyPackages(section.rows);
+function fboLoadFeedback(section, tab){
+  if(section?.error){
+    return `<div class="fbo-message" role="alert">${escapeHtml(section.error)}
+      <button class="btn btn-ghost" data-fbo-retry="${tab}">Повторить</button></div>`;
   }
-  content.innerHTML = sectionHtml + error + loading;
+  return section?.loading ? '<p class="fbo-message" role="status">Загрузка данных WB…</p>' : '';
 }
-function renderFboSupplyDetails(detail){
-  const dates = [
-    ['Создана', fboFormatDate(detail.createDate, fboDateTime)],
-    ['Плановая отгрузка', fboFormatDate(detail.supplyDate)],
-    ['Фактическая отгрузка', fboFormatDate(detail.factDate, fboDateTime)],
-    ['Статус обновлён', fboFormatDate(detail.updatedDate, fboDateTime)]
-  ];
-  const warehouses = [
-    ['Склад назначения', detail.warehouseName],
-    ['Фактический склад', detail.actualWarehouseName],
-    ['Транзитный склад', detail.transitWarehouseName]
-  ];
+function renderFboSupplyOverview(){
+  const {row,sections} = fboOpenSupply;
+  const section = sections.details;
+  const detail = {...row,...section?.detail};
+  fboById('fboDetailStatus').innerHTML = fboStatusBadge(detail.statusID ?? row.statusID);
+  const planned = fboFormatDate(detail.supplyDate, fboDayKey);
+  const today = fboDayKey.format(new Date());
+  const missed = [2,3].includes(detail.statusID) && !detail.factDate && planned!=='—' && planned<today;
+  const notices = [
+    detail.rejectReason ? 'Причина отказа: '+String(detail.rejectReason) : '',
+    missed ? 'Плановая дата прошла. Проверьте дату отгрузки в кабинете WB.' : ''
+  ].filter(Boolean);
   const counters = [
-    ['Заявлено', detail.quantity], ['Выгружено', detail.unloadingQuantity],
-    ['Принято', detail.acceptedQuantity], ['Готово к продаже',detail.readyForSaleQuantity],
-    ['Расхождения',detail.discrepancies], ['Обезличено',detail.depersonalizedQuantity]
+    ['Заявлено',detail.quantity],['Выгружено',detail.unloadingQuantity],
+    ['Принято',detail.acceptedQuantity],['К продаже',detail.readyForSaleQuantity],
+    ['Расхождения',detail.discrepancies],['Обезличено',detail.depersonalizedQuantity]
   ];
-  return `
-    <div class="fbo-metrics">${counters.map(([label,value])=>`<div><span>${label}</span><strong>${fboCount(value)}</strong></div>`).join('')}</div>
-    <dl class="fbo-fields">${[...warehouses,...dates].map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(String(value||'—'))}</dd></div>`).join('')}</dl>
-    ${detail.rejectReason ? `<p class="fbo-message" role="status">Причина отказа: ${escapeHtml(String(detail.rejectReason))}</p>` : ''}`;
+  const fields = [
+    ['Плановая отгрузка',fboFormatDate(detail.supplyDate)],
+    ['Фактическая отгрузка, МСК',fboFormatDate(detail.factDate,fboDateTime)],
+    ['Создана, МСК',fboFormatDate(detail.createDate,fboDateTime)],
+    ['Обновлена, МСК',fboFormatDate(detail.updatedDate,fboDateTime)],
+    ['Склад назначения',detail.warehouseName],['Фактический склад',detail.actualWarehouseName],
+    ['Транзитный склад',detail.transitWarehouseName]
+  ];
+  for(const [name,value] of [['Доставка',detail.deliveryCoef],['Хранение',detail.storageCoef]]){
+    if(value!=null && /^\d+(?:\.\d+)?$/.test(String(value))) fields.push([name,String(value)+'%']);
+  }
+  fboById('fboDetailOverview').innerHTML = `
+    ${notices.map(notice=>`<p class="fbo-supply-note" role="status">${escapeHtml(notice)}</p>`).join('')}
+    ${section?.ready ? `<div class="fbo-metrics">${counters.map(([label,value])=>`<div><span>${label}</span><strong>${fboCount(value)}</strong></div>`).join('')}</div>` : ''}
+    <dl class="fbo-fields">${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(String(value||'—'))}</dd></div>`).join('')}</dl>
+    ${fboLoadFeedback(section,'details')}`;
+}
+function renderFboSupplyPanel(){
+  const supply = fboOpenSupply;
+  const section = supply.sections[supply.tab];
+  fboById('fboGoodsTools').hidden = supply.tab!=='goods';
+  fboById('fboGoodsExport').disabled = !supply.sections.goods?.rows.length;
+  let html = '';
+  if(supply.tab==='pass' || supply.tab==='declarations'){
+    const isPass = supply.tab==='pass';
+    const title = isPass ? 'Пропуск на склад' : 'Декларация на товары (ДТ)';
+    const instruction = isPass ? 'how-to-order-warehouse-pass' : 'cargo-customs-declaration';
+    const note = isPass
+      ? 'Оформите пропуск и скачайте QR-код поставки в кабинете продавца WB.'
+      : 'Проверьте или загрузите номера деклараций во вкладке «ДТ» этой поставки в кабинете продавца WB.';
+    html = `<h2>${title}</h2><p>${note}</p>
+      <p>Откройте «Поставки и заказы → Поставки (FBW)» и найдите №${supply.id}.</p>
+      <div class="fbo-supply-tools">
+        <a class="btn btn-accent" href="https://seller.wildberries.ru/" target="_blank" rel="noopener noreferrer">Открыть кабинет WB</a>
+        <a class="btn btn-ghost" href="https://seller.wildberries.ru/instructions/ru/ru/material/${instruction}" target="_blank" rel="noopener noreferrer">Инструкция WB</a>
+      </div>`;
+  }else if(supply.tab==='package' && supply.isPreorderID){
+    html = '<p class="fbo-message">Упаковка доступна после присвоения номера поставки Wildberries.</p>';
+  }else if(section?.ready){
+    html = supply.tab==='goods' ? renderFboSupplyGoods(section) : renderFboSupplyPackages(section.rows);
+  }
+  fboById('fboDetailBody').innerHTML = html + fboLoadFeedback(section,supply.tab);
 }
 function renderFboSupplyGoods(section){
   if(!section.rows.length) return '<p class="fbo-message">WB пока не передал список товаров.</p>';
-  return `<div class="fbo-table-wrap"><table class="fbo-table">
-    <thead><tr><th>Артикул</th><th>Штрихкод</th><th>КИЗ</th><th>Заявлено</th><th>Выгружено</th><th>Принято</th><th>К продаже</th></tr></thead>
-    <tbody>${section.rows.map(good=>`<tr>
+  const query = fboById('fboGoodsSearch').value.trim().toLocaleLowerCase('ru');
+  const rows = section.rows.filter(good=>!query || [good.barcode,good.nmID,good.vendorCode]
+    .some(value=>String(value??'').toLocaleLowerCase('ru').includes(query)));
+  const list = rows.length ? `<div class="fbo-table-wrap"><table class="fbo-table">
+    <thead><tr><th>Товар</th><th>Штрихкод</th><th>КИЗ</th><th>ТН ВЭД</th><th>Заявлено</th><th>Выгружено</th><th>Принято</th><th>К продаже</th></tr></thead>
+    <tbody>${rows.map(good=>`<tr>
       <td><strong>${escapeHtml(String(good.vendorCode||'—'))}</strong>
         <div class="fbo-muted">${escapeHtml([good.nmID,good.techSize,good.color].filter(Boolean).join(' · '))}</div></td>
       <td class="mono">${escapeHtml(String(good.barcode||'—'))}</td>
       <td>${good.needKiz===true?'Требуется':good.needKiz===false?'Нет':'—'}</td>
+      <td class="mono">${escapeHtml(String(good.tnved||'—'))}</td>
       <td>${fboCount(good.quantity)}</td><td>${fboCount(good.unloadingQuantity)}</td>
       <td>${fboCount(good.acceptedQuantity)}</td><td>${fboCount(good.readyForSaleQuantity)}</td>
-    </tr>`).join('')}</tbody></table></div>
-    ${section.nextOffset!==null ? `<div class="fbo-list-footer"><button class="btn btn-ghost" data-fbo-detail="more" ${section.loading?'disabled':''}>Загрузить ещё товары</button></div>` : ''}`;
+    </tr>`).join('')}</tbody></table></div>` : '<p class="fbo-message">Среди загруженных товаров совпадений нет.</p>';
+  return list + (section.nextOffset!==null ? `<div class="fbo-list-footer">
+    <button class="btn btn-ghost" data-fbo-detail="more" ${section.loading?'disabled':''}>Загрузить ещё товары</button></div>` : '');
+}
+function exportFboGoods(){
+  const supply = fboOpenSupply;
+  const rows = supply?.sections.goods?.rows;
+  if(!rows?.length) return;
+  if(typeof XLSX==='undefined'){ toast('Не удалось загрузить Excel. Обновите страницу.'); return; }
+  const headers = ['Артикул продавца','Артикул WB','Штрихкод','ТН ВЭД','КИЗ','Заявлено','Выгружено','Принято','К продаже'];
+  const sheet = XLSX.utils.aoa_to_sheet([headers,...rows.map(row=>[
+    row.vendorCode??'',row.nmID??'',String(row.barcode??''),String(row.tnved??''),
+    row.needKiz===true?'Да':row.needKiz===false?'Нет':'',
+    row.quantity,row.unloadingQuantity,row.acceptedQuantity,row.readyForSaleQuantity
+  ])]);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook,sheet,'Товары');
+  XLSX.writeFile(workbook,`WB-ФБО-${supply.id}-товары.xlsx`);
 }
 function renderFboSupplyPackages(rows){
-  if(!rows.length) return '<p class="fbo-message">WB пока не передал данные об упаковке.</p>';
-  return rows.map(box=>`<details class="fbo-package"><summary>
-    <strong>${box.packageId?'Грузоместо №'+escapeHtml(String(box.packageId)):'Грузоместо'}</strong>
-    <span class="mono">${escapeHtml(String(box.packageCode||''))}</span><span>${fboCount(box.quantity)} шт.</span>
-  </summary>${box.barcodes.length ? `<ul>${box.barcodes.map(row=>`<li><span class="mono">${escapeHtml(String(row.barcode||'—'))}</span> · ${fboCount(row.quantity)} шт.</li>`).join('')}</ul>` : '<p>Состав упаковки отсутствует.</p>'}</details>`).join('');
+  if(!rows.length) return '<p class="fbo-message">WB пока не передал данные об упаковке. Если коробов ещё нет, добавьте их в кабинете WB.</p>';
+  const printable = rows.filter(box=>typeof box.packageCode==='string' && box.packageCode.trim());
+  return (printable.length ? `<div class="fbo-supply-tools"><button class="btn btn-accent" data-fbo-print="all">Печать всех QR (${printable.length})</button></div>` : '') +
+    rows.map((box,index)=>`<div class="fbo-package-row"><details class="fbo-package"><summary>
+      <strong>${box.packageId?'Грузоместо №'+escapeHtml(String(box.packageId)):'Грузоместо'}</strong>
+      <span class="mono">${escapeHtml(String(box.packageCode||''))}</span><span>${fboCount(box.quantity)} шт.</span>
+    </summary>${box.barcodes.length ? `<ul>${box.barcodes.map(row=>`<li><span class="mono">${escapeHtml(String(row.barcode||'—'))}</span> · ${fboCount(row.quantity)} шт.</li>`).join('')}</ul>` : '<p>Состав упаковки отсутствует.</p>'}</details>
+    ${typeof box.packageCode==='string' && box.packageCode.trim() ? `<button class="btn btn-ghost" data-fbo-print="${index}">Печать QR</button>` : ''}
+    </div>`).join('');
+}
+function printFboPackageLabels(selection){
+  const supply = fboOpenSupply;
+  const boxes = supply?.sections.package?.rows || [];
+  const selected = (selection==='all' ? boxes : [boxes[Number(selection)]])
+    .filter(box=>typeof box?.packageCode==='string' && box.packageCode.trim());
+  if(!selected.length) return;
+  if(typeof QRCode!=='function'){ toast('Не удалось загрузить печать QR. Обновите страницу.'); return; }
+  const win = window.open('','_blank','width=620,height=760');
+  if(!win){ toast('Разрешите открывать окна для печати QR.'); return; }
+  try{
+    win.opener = null;
+    const printDoc = win.document;
+    printDoc.title = `QR грузомест · Поставка №${supply.id}`;
+    const style = printDoc.createElement('style');
+    style.textContent = 'body{font:14px sans-serif;margin:0;color:#000}section{text-align:center;padding:4mm;break-after:page;page-break-after:always}section:last-child{break-after:auto;page-break-after:auto}canvas{width:40mm;height:40mm;image-rendering:pixelated}p{margin:2mm 0;overflow-wrap:anywhere}button{margin:12px}@media print{button{display:none}}';
+    printDoc.head.append(style);
+    const button = printDoc.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Печать';
+    button.addEventListener('click',()=>win.print());
+    printDoc.body.append(button);
+    for(const box of selected){
+      const label = printDoc.createElement('section');
+      const qr = printDoc.createElement('div');
+      new QRCode(qr,{text:box.packageCode,width:320,height:320});
+      const canvas = qr.querySelector('canvas');
+      if(!canvas) throw new Error('QR не сформирован');
+      const copy = printDoc.createElement('canvas');
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      copy.getContext('2d').drawImage(canvas,0,0);
+      const caption = printDoc.createElement('p');
+      caption.textContent = 'Поставка №'+supply.id+(box.packageId?' · Грузоместо №'+box.packageId:'');
+      label.append(copy,caption);
+      printDoc.body.append(label);
+    }
+    win.focus();
+    win.print();
+  }catch(error){
+    win.close();
+    toast('Не удалось сформировать QR-этикетку. Проверьте код в кабинете WB.');
+  }
 }
 
 fboById('fboClient').addEventListener('change',()=>{
@@ -267,18 +383,16 @@ fboById('fboList').addEventListener('click',event=>{
     renderFboList();
   }
 });
-fboById('fboDialog').addEventListener('click',event=>{
+fboById('fboBack').addEventListener('click',()=>closeFboSupply(true));
+fboById('fboGoodsSearch').addEventListener('input',renderFboSupplyPanel);
+fboById('fboGoodsExport').addEventListener('click',exportFboGoods);
+fboById('fboSupplyView').addEventListener('click',event=>{
+  if(!fboOpenSupply) return;
   const tab = event.target.closest('[data-fbo-section]')?.dataset.fboSection;
-  if(tab && fboOpenSupply){
-    fboOpenSupply.tab = tab;
-    renderFboSupply();
-    const section = fboOpenSupply.sections[tab];
-    if(!section?.ready && !section?.loading) void loadFboSupplySection();
-  }
-  const action = event.target.closest('[data-fbo-detail]')?.dataset.fboDetail;
-  if(action && fboOpenSupply){
-    const section = fboOpenSupply.sections[fboOpenSupply.tab];
-    void loadFboSupplySection(action==='more' || section?.retryAppend);
-  }
+  if(tab && tab!==fboOpenSupply.tab) selectFboSupplyTab(tab);
+  const retry = event.target.closest('[data-fbo-retry]')?.dataset.fboRetry;
+  if(retry) void loadFboSupplySection(retry,fboOpenSupply.sections[retry]?.retryAppend);
+  if(event.target.closest('[data-fbo-detail="more"]')) void loadFboSupplySection('goods',true);
+  const print = event.target.closest('[data-fbo-print]')?.dataset.fboPrint;
+  if(print!==undefined) printFboPackageLabels(print);
 });
-fboById('fboDialog').addEventListener('close',()=>{ fboOpenSupply = null; });
