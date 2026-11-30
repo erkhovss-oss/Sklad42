@@ -242,17 +242,51 @@ Deno.serve(async(req)=>{
     return json({ok:true,fetched:n,changedBarcodes,stockSyncError,skippedWrongWarehouse,allowedWarehouseIds:configuredWarehouseIds});
    }
    case "sync_order_statuses":{
-    const {data:rows}=await sb.from("wb_orders").select("order_id,supplier_status,wb_status").eq("client_id",clientId).not("supplier_status","in",'("cancel","complete")').limit(1000);
-    const before=await sb.rpc("get_available_stock",{p_client_name:client.name});
-    const changed:any[]=[];let total=0;let released=false;
-    for(let i=0;i<(rows||[]).length;i+=1000){
-     const ids=(rows||[]).slice(i,i+1000).map(x=>Number(x.order_id));if(!ids.length)continue;
-     const d=await wb("/api/v3/orders/status","POST",{orders:ids});const list=d.orders||[];total+=ids.length;
-     for(const st of list){const old=(rows||[]).find(x=>Number(x.order_id)===Number(st.id));if(!old)continue;
-      if(old.supplier_status!==st.supplierStatus||old.wb_status!==st.wbStatus){if(old.supplier_status==="new"&&(st.supplierStatus==="cancel"||["canceled","canceled_by_client","declined_by_client"].includes(st.wbStatus)))released=true;await updateOrder(st.id,{supplier_status:st.supplierStatus,wb_status:st.wbStatus});changed.push({orderId:st.id,supplierStatus:st.supplierStatus,wbStatus:st.wbStatus});}
+    const batchSize=1000;
+    const deliveryCutoff=new Date(Date.now()-30*86400000).toISOString();
+    const terminalStatuses=["sold",...canceledWbStatuses,"defect"].join(",");
+    const candidates=[];
+    for(let from=0;;from+=batchSize){
+     const {data,error}=await sb.from("wb_orders").select("order_id,supplier_status,wb_status").eq("client_id",clientId)
+      .or(`supplier_status.not.in.(cancel,complete),and(supplier_status.eq.complete,order_created_at.gte.${deliveryCutoff},or(wb_status.is.null,wb_status.not.in.(${terminalStatuses})))`)
+      .order("order_id").range(from,from+batchSize-1);
+     if(error) throw new Error("Не удалось загрузить заказы для сверки: "+error.message);
+     candidates.push(...(data||[]));
+     if(!data || data.length<batchSize) break;
+    }
+    const changed=[];
+    let total=0;
+    let stockSyncError:string|null=null;
+    for(let i=0;i<candidates.length;i+=batchSize){
+     const batch=new Map(candidates.slice(i,i+batchSize).map(o=>[Number(o.order_id),o]));
+     const response=await wb("/api/v3/orders/status","POST",{orders:[...batch.keys()]});
+     const statuses=new Map<number,{supplierStatus:string;wbStatus:string}>();
+     for(const status of response.orders||[]){
+      const id=Number(status.id);
+      if(batch.has(id) && typeof status.supplierStatus==="string" && typeof status.wbStatus==="string") statuses.set(id,status);
+     }
+     total+=batch.size;
+     const releasesReservation=(id:number, status:{supplierStatus:string;wbStatus:string})=>
+      batch.get(id)?.supplier_status==="new" && (status.supplierStatus==="cancel" || canceledWbStatuses.includes(status.wbStatus));
+     const before=[...statuses].some(([id,status])=>releasesReservation(id,status))
+      ? await sb.rpc("get_available_stock",{p_client_name:client.name}) : null;
+     let released=false;
+     try{
+      for(const [id,status] of statuses){
+       const old=batch.get(id)!;
+       if(old.supplier_status===status.supplierStatus && old.wb_status===status.wbStatus) continue;
+       const update=sb.from("wb_orders").update({supplier_status:status.supplierStatus,wb_status:status.wbStatus})
+        .eq("client_id",clientId).eq("order_id",id).eq("supplier_status",old.supplier_status);
+       const {data,error}=await (old.wb_status===null ? update.is("wb_status",null) : update.eq("wb_status",old.wb_status)).select("order_id");
+       if(error) throw new Error("Не удалось сохранить статус заказа: "+error.message);
+       if(!data?.length) continue;
+       released ||= releasesReservation(id,status);
+       changed.push({orderId:id,supplierStatus:status.supplierStatus,wbStatus:status.wbStatus});
+      }
+     }finally{
+      if(released) stockSyncError=(await pushChangedStock(before))||stockSyncError;
      }
     }
-    const stockSyncError=released?await pushChangedStock(before):null;
     return json({ok:true,total,changed,stockSyncError});
    }
    case "restore_fbs":{
