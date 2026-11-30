@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "test": "node wb-stock-integrity.mjs"
+    "test": "node wb-stock-integrity.mjs && node wb-fbo-supplies.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",

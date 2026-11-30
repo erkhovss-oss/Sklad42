@@ -342,6 +342,37 @@
   .status.overdue{background:var(--warn-bg);color:var(--warn);}
   .status.planned{background:var(--oz-bg);color:var(--oz);}
   .status.shipped{background:#EDEBE5;color:var(--ink-soft);}
+  .fbo-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px 16px;margin-bottom:14px;}
+  .fbo-filters label{display:grid;gap:4px;font-size:12px;color:var(--ink-soft);}
+  .fbo-filters input,.fbo-filters select{width:100%;min-width:0;}
+  .fbo-table-wrap{overflow:auto;}
+  .fbo-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;}
+  .fbo-table th,.fbo-table td{padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap;}
+  .fbo-table th{color:var(--ink-soft);font-size:12px;background:var(--bg);}
+  .fbo-table tbody tr:last-child td{border-bottom:0;}
+  .fbo-table .status,.fbo-dialog .status{display:inline-block;margin:0;}
+  .fbo-link{background:none;border:0;padding:0;color:var(--ink);font-size:13px;font-weight:700;cursor:pointer;}
+  .fbo-link:hover{text-decoration:underline;}
+  .fbo-muted{font-size:12px;color:var(--ink-soft);}
+  .fbo-message,.fbo-list-footer{padding:12px 14px;font-size:13px;}
+  .fbo-message[role="alert"]{color:var(--warn);margin-bottom:10px;}
+  .fbo-list-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--ink-soft);}
+  .fbo-dialog{width:min(940px,calc(100vw - 24px));max-height:90vh;max-height:90dvh;padding:0;border:1px solid var(--line);border-radius:14px;color:var(--ink);background:var(--panel);}
+  .fbo-dialog::backdrop{background:#1C1B1980;}
+  .fbo-dialog-head{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px 20px 12px;}
+  .fbo-dialog-head h2{margin:3px 0 6px;}
+  .fbo-dialog-nav{display:flex;gap:6px;flex-wrap:wrap;padding:0 20px 12px;border-bottom:1px solid var(--line);}
+  .fbo-dialog-nav [hidden]{display:none;}
+  .fbo-dialog-nav [aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink);}
+  .fbo-dialog-body{padding:16px 20px 20px;}
+  .fbo-metrics,.fbo-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;}
+  .fbo-metrics div,.fbo-fields div{padding:10px 12px;background:var(--bg);border-radius:8px;}
+  .fbo-metrics span,.fbo-fields dt{font-size:12px;color:var(--ink-soft);}
+  .fbo-metrics strong{display:block;font-size:22px;}
+  .fbo-fields dd{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere;}
+  .fbo-package{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;}
+  .fbo-package summary{cursor:pointer;overflow-wrap:anywhere;}
+  .fbo-package summary span{margin-left:8px;}
 
   .empty{
     text-align:center;
@@ -554,6 +585,7 @@
     <div class="nav-item" data-tab="supplies"><span class="num">04</span>Плановые поставки</div>
     <div class="nav-item" data-tab="outbound"><span class="num">05</span>Поставка на склад</div>
     <div class="nav-item" data-tab="fbs"><span class="num">06</span>Заказы FBS</div>
+    <div class="nav-item" data-tab="fbo" style="display:none"><span class="num">◆</span>Поставки ФБО WB</div>
     <div class="nav-item" data-tab="ozon"><span class="num">07</span>Заказы Ozon</div>
     <div class="nav-item" data-tab="dds"><span class="num">07</span>ДДС</div>
     <div class="nav-item" data-tab="stocktake"><span class="num">08</span>Инвентаризация</div>
@@ -777,6 +809,39 @@
           </div>
           <div id="outboundTableWrap"></div>
         </div>
+      </section>
+
+      <section class="section" id="tab-fbo">
+        <div class="page-head">
+          <div><h1>Поставки ФБО WB</h1><p>Отгрузки на склады Wildberries</p></div>
+          <button class="btn btn-accent" id="fboRefresh" type="button">Обновить из WB</button>
+        </div>
+        <div class="panel fbo-filters">
+          <label>Клиент <select id="fboClient" class="search"></select></label>
+          <label>Номер поставки или заявки <input id="fboSearch" class="search" type="search" inputmode="numeric" placeholder="Например, 26596368"></label>
+          <label>Статус <select id="fboStatus" class="search">
+            <option value="">Все статусы</option>
+            <option value="1">Не запланировано</option><option value="2">Запланировано</option>
+            <option value="3">Отгрузка разрешена</option><option value="6">Отгружено на воротах</option>
+            <option value="4">Идёт приёмка</option><option value="5">Принято</option>
+          </select></label>
+          <label>Плановая отгрузка с <input id="fboFrom" class="search" type="date"></label>
+          <label>По <input id="fboTill" class="search" type="date"></label>
+          <span id="fboListInfo" class="fbo-muted" role="status"></span>
+        </div>
+        <div id="fboList"></div>
+        <dialog class="fbo-dialog" id="fboDialog" aria-labelledby="fboDetailTitle">
+          <div class="fbo-dialog-head">
+            <div><div class="fbo-muted" id="fboDetailClient"></div><h2 id="fboDetailTitle"></h2><div id="fboDetailStatus"></div></div>
+            <form method="dialog"><button class="btn btn-ghost" autofocus>Закрыть</button></form>
+          </div>
+          <nav class="fbo-dialog-nav" aria-label="Данные поставки">
+            <button class="btn btn-ghost" type="button" data-fbo-section="details">Обзор</button>
+            <button class="btn btn-ghost" type="button" data-fbo-section="goods">Товары</button>
+            <button class="btn btn-ghost" type="button" id="fboPackageTab" data-fbo-section="package">Упаковка</button>
+          </nav>
+          <div class="fbo-dialog-body" id="fboDetailBody"></div>
+        </dialog>
       </section>
 
       <!-- FBS ORDERS -->
@@ -1052,7 +1117,7 @@
 
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="js/01-core.js?v=20261128-fbs-dashboard-revenue"></script>
+<script src="js/01-core.js?v=20261130-wb-fbo"></script>
 <script src="js/02-inventory.js?v=20261127-wb-stock-integrity"></script>
 <script src="js/03-clients-storage.js?v=20261128-client-setup-warnings"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
@@ -1064,12 +1129,13 @@
 <script src="js/10-kits-company-settings.js?v=20261122c"></script>
 <script src="js/11-stocktake.js?v=20261122c"></script>
 <script src="js/12-supplies.js?v=20261122c"></script>
-<script src="js/13-employees-auth.js?v=20261122c"></script>
+<script src="js/13-employees-auth.js?v=20261130-wb-fbo"></script>
 <script src="js/14-load-from-supabase.js?v=20261122c"></script>
 <script src="js/16-delivery-speed.js?v=20261122c"></script>
 <script src="js/17-ozon-products.js?v=20261122c"></script>
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261122c"></script>
+<script src="js/20-wb-fbo.js?v=20261130-wb-fbo"></script>
 <script src="js/15-init.js?v=20261128-fast-wb-orders"></script>
 </body>
 </html>

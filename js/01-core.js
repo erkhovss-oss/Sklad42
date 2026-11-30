@@ -8,6 +8,7 @@ try{
     if(event === 'SIGNED_OUT'){
       currentUser = null;
       try{ stopRealtime(); }catch(e){}
+      if(typeof clearFboTab==='function') clearFboTab();
       const appRoot = document.getElementById('appRoot');
       const loginScreen = document.getElementById('loginScreen');
       if(appRoot) appRoot.style.display = 'none';
@@ -497,6 +498,7 @@ function hasPermission(key){
   if(key==='portal-pack') return false;
   if(!currentUser) return false;
   const role = roles.find(r=>r.id===currentUser.roleId);
+  if(key==='fbo') return role?.permissions?.fbo===true;
   if(!role) return true; // роль не назначена — не блокируем интерфейс из-за отсутствующих данных
   return role.permissions[key] !== false;
 }
@@ -744,6 +746,7 @@ function switchTab(tab){
   if(tab==='supplies') renderSuppliesTab();
   if(tab==='outbound') renderOutbound();
   if(tab==='fbs') renderFbsOrders();
+  if(tab==='fbo') renderFboTab();
   if(tab==='dds') renderDds();
   if(tab==='stocktake') renderStocktakeList();
   if(tab==='warehouses') renderWarehouses();
