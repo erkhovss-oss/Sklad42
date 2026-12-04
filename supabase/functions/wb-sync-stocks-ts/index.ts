@@ -232,7 +232,23 @@ export default {
               headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
               body: JSON.stringify({ chrtIds }),
             });
-            if (!response.ok) throw new Error(`не удалось прочитать остатки (WB ${response.status})`);
+            if (!response.ok) {
+              const payload = await response.json().catch(() => null);
+              const rawRequestId = payload?.requestId ?? response.headers.get('x-request-id');
+              const requestId = typeof rawRequestId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(rawRequestId)
+                && !rawRequestId.includes(wbKey) ? rawRequestId : undefined;
+              const safeField = (value: unknown) => typeof value === 'string'
+                ? value.replaceAll(wbKey, '[скрыто]')
+                  .replace(/\bBearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_=-]+/gi, '[скрыто]')
+                  .replace(/[\r\n\t]/g, ' ').slice(0, 300) : undefined;
+              console.warn('WB: отказ чтения остатков', {
+                warehouseId, status: response.status, requestedSizes: chrtIds.length,
+                requestId, code: safeField(payload?.code),
+                detail: safeField(payload?.detail ?? payload?.message ?? payload?.title),
+              });
+              const reference = requestId ? `, запрос ${requestId}` : '';
+              throw new Error(`не удалось прочитать остатки (WB ${response.status}${reference})`);
+            }
             const snapshot = await response.json();
             if (!Array.isArray(snapshot.stocks)) throw new Error('WB вернул неверный формат остатков');
             for (const row of snapshot.stocks) {
