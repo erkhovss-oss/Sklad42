@@ -644,6 +644,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   const failingReads=new Set();
   const failingWrites=new Set();
   const stockHealth={};
+  const stockWarnings=[];
   let leased=false;
   const dbMock={from:(table)=>({select:()=>({eq:()=>({
     maybeSingle:async()=>({data:{size_ids:{'10':123},updated_at:new Date().toISOString()}}),
@@ -652,11 +653,13 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     rpc:async(name)=>{if(name==='claim_wb_stock_sync'){if(leased)return {data:false};leased=true;return {data:true};}
      return {data:[{barcode:'10',wb_available:desired}]};}};
 
-  const sandbox={exports:{},require:()=>({createClient:()=>dbMock}),Deno:{env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,crypto,AbortSignal,fetch:async(url,opts)=>{
+  const sandbox={exports:{},require:()=>({createClient:()=>dbMock}),Deno:{env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,crypto,AbortSignal,console:{warn:(_message,event)=>stockWarnings.push(event)},fetch:async(url,opts)=>{
     assert.equal(new URL(url).hostname,'marketplace-api-sandbox.wildberries.ru');
     const warehouse=url.split('/').at(-1); const body=JSON.parse(opts.body);
     if(opts.method==='POST'){
-      if(failingReads.has(warehouse)) return Response.json({}, {status:404});
+      if(failingReads.has(warehouse)) return Response.json({
+        code:'NotFound', detail:'warehouse read failed sandbox-only', requestId:'wb-request-404'
+      }, {status:404});
       return Response.json({stocks:body.chrtIds.map(chrtId=>({chrtId,amount:current[warehouse]}))});
     }
     assert.equal(body.stocks[0].chrtId,123);
@@ -685,6 +688,12 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   assert.equal(partial.status,502);
   const partialBody=await partial.json();
   assert.match(partialBody.error,/404.*WB 404.*2.*WB 503/);
+  assert.match(partialBody.error,/запрос wb-request-404/);
+  assert.equal(stockWarnings.length,1);
+  assert.equal(stockWarnings[0].warehouseId,'404');
+  assert.equal(stockWarnings[0].code,'NotFound');
+  assert.equal(stockWarnings[0].detail,'warehouse read failed [скрыто]');
+  assert.doesNotMatch(JSON.stringify(stockWarnings),/sandbox-only/);
   assert.deepEqual(calls,[['3',0]]);
   assert.deepEqual(current,{1:0,2:3,3:0});
   const failureMessage=stockHealth.wb_last_sync_error;
