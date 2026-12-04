@@ -202,7 +202,7 @@ Deno.serve(async(req)=>{
     try{
       const r=await fetch(url+"/functions/v1/wb-sync-stocks-ts",{method:"POST",headers:{Authorization:"Bearer "+service,apikey:service,"Content-Type":"application/json"},body:JSON.stringify({clientId,action:"push_stocks",changedBarcodes})});
       const result=await r.json();if(!r.ok||result.ok===false||result.error)throw new Error(String(result.error||r.status));return null;
-    }catch(e){const msg=String(e).slice(0,500);await sb.from("clients").update({wb_last_sync_error:msg}).eq("id",clientId);return msg;}
+    }catch(e){return String(e).slice(0,500);}
   };
   const reconcileCancellation=async(id:number)=>{
    const current=await getOrder(id);
@@ -238,7 +238,6 @@ Deno.serve(async(req)=>{
     let stockSyncError:null|string=null;
     if(n>0&&(changedBarcodes===undefined||changedBarcodes.length>0)){try{const r=await fetch(url+"/functions/v1/wb-sync-stocks-ts",{method:"POST",headers:{Authorization:"Bearer "+service,apikey:service,"Content-Type":"application/json"},body:JSON.stringify({clientId,action:"push_stocks",changedBarcodes})});const result=await r.json();if(!r.ok||result.ok===false||result.error)throw new Error(String(result.error||r.status));}catch(e){stockSyncError=String(e).slice(0,500);}}
 
-    await sb.from("clients").update({wb_last_synced_at:new Date().toISOString(),wb_last_sync_error:stockSyncError}).eq("id",clientId);
     return json({ok:true,fetched:n,changedBarcodes,stockSyncError,skippedWrongWarehouse,allowedWarehouseIds:configuredWarehouseIds});
    }
    case "sync_order_statuses":{

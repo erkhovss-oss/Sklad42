@@ -359,7 +359,12 @@ async function pushStocksToWb(clientId){
     const c = clients.find(x=>x.id===clientId);
     try{
       const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks' } });
-      if(error){ toast('WB: ' + await extractFnErrorMessage(error)); return; }
+      if(error){
+        const message = await extractFnErrorMessage(error);
+        if(c && error.context?.status!==409){ c.wbLastSyncError = message; renderClients(); }
+        toast('WB: ' + message);
+        return;
+      }
       if(data && data.error){ if(c){ c.wbLastSyncError = data.error; renderClients(); } toast('WB: ' + data.error); return; }
       if(c){ c.wbLastSyncedAt = new Date().toISOString(); c.wbLastSyncError = null; renderClients(); }
       toast(`Отправлено на WB: ${data.sent} поз.${data.skipped ? `, пропущено без штрихкода: ${data.skipped}` : ''}`);
@@ -977,7 +982,7 @@ function renderClientDetail(body){
         <button class="btn btn-ghost" onclick="listWbWarehouses('${c.id}')">📋 Получить список складов</button>
       </div>
       ${renderSavedWbWarehouses(c)}
-      <p style="font-size:11px;color:var(--ink-faint);margin:0 0 8px">При остатке не выше порога пополняется только основной склад. Остаток на дополнительных складах может только уменьшаться.</p>
+      <p style="font-size:11px;color:var(--ink-faint);margin:0 0 8px">Когда доступный остаток не выше порога, продажи остаются на основном складе WB. На дополнительных складах WMS выставляет 0.</p>
       ${(c.wbWarehousesList && c.wbWarehousesList.length) ? `
         <div style="margin-bottom:12px;padding:10px 12px;background:var(--bg);border-radius:8px">
           <div style="font-size:12px;font-weight:600;margin-bottom:6px">Выберите склады, на которых ваш фулфилмент принимает FBS-заказы (можно несколько):</div>
@@ -995,7 +1000,7 @@ function renderClientDetail(body){
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <button class="btn btn-accent" onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
         ${c.wbLastSyncError
-          ? `<span style="font-size:11px;color:var(--warn)" title="${escapeHtml(c.wbLastSyncError)}">⚠ ошибка последней отправки</span>`
+          ? `<span style="font-size:11px;color:var(--warn)">⚠ ${escapeHtml(c.wbLastSyncError)}</span>`
           : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на WB обновлены ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
       </div>
     </div>

@@ -390,6 +390,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const pendingRows=[12,13,14,15,16].map(id=>({order_id:id,kiz_code:'synthetic',
       kiz_status:id>=15?'attached':'pending',kiz_updated_at:null}));
     const verdictUpdates=[];
+    const stockHealthWrites=[];
     let orderHandler;
     const sb={
       auth:{getUser:async()=>({data:{user:{id:'staff-auth'}}})},
@@ -438,6 +439,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
           return {data:fresh};
         }}),
         update:(patch)=>{
+          if(table==='clients' && ('wb_last_sync_error' in patch || 'wb_last_synced_at' in patch)) stockHealthWrites.push(patch);
           supplyUpdate=table==='wb_supplies' && patch.status==='closed';
           if(patch.kiz_status) verdictUpdates.push(patch);
           if(patch.wb_status){
@@ -524,6 +526,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(orders.get(1).requires_kiz,true);
     assert.equal(orders.get(2).requires_kiz,null);
     assert.equal((await (await invoke(h)).json()).fetched,0);
+    assert.deepEqual(stockHealthWrites,[]);
     assert.equal(pushes,1);
     const recovered=await (await invoke(h,{action:'discover_missing_orders'})).json();
     assert.deepEqual(historyCursors,['0','12']);
@@ -637,34 +640,68 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     continue;
   }
   let calls=[], current={}, desired=99;
+  let warehouseIds=['1','2'];
+  const failingReads=new Set();
+  const failingWrites=new Set();
+  const stockHealth={};
   let leased=false;
   const dbMock={from:(table)=>({select:()=>({eq:()=>({
     maybeSingle:async()=>({data:{size_ids:{'10':123},updated_at:new Date().toISOString()}}),
-    single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:['1','2']}})})}),
-    update:()=>({eq:async()=>({})}),delete:()=>({eq:()=>({eq:async()=>{leased=false;}})})}),
+    single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:warehouseIds,...stockHealth}})})}),
+    update:patch=>({eq:async()=>{Object.assign(stockHealth,patch);return {};}}),delete:()=>({eq:()=>({eq:async()=>{leased=false;}})})}),
     rpc:async(name)=>{if(name==='claim_wb_stock_sync'){if(leased)return {data:false};leased=true;return {data:true};}
      return {data:[{barcode:'10',wb_available:desired}]};}};
 
-  const sandbox={exports:{},require:()=>({createClient:()=>dbMock}),Deno:{env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,crypto,fetch:async(url,opts)=>{
+  const sandbox={exports:{},require:()=>({createClient:()=>dbMock}),Deno:{env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,crypto,AbortSignal,fetch:async(url,opts)=>{
     assert.equal(new URL(url).hostname,'marketplace-api-sandbox.wildberries.ru');
     const warehouse=url.split('/').at(-1); const body=JSON.parse(opts.body);
-    if(opts.method==='POST') return Response.json({stocks:body.chrtIds.map(chrtId=>({chrtId,amount:current[warehouse]}))});
+    if(opts.method==='POST'){
+      if(failingReads.has(warehouse)) return Response.json({}, {status:404});
+      return Response.json({stocks:body.chrtIds.map(chrtId=>({chrtId,amount:current[warehouse]}))});
+    }
     assert.equal(body.stocks[0].chrtId,123);
+    if(failingWrites.has(warehouse)) return Response.json({}, {status:503});
     calls.push([warehouse,body.stocks[0].amount]); current[warehouse]=body.stocks[0].amount;
     return new Response(null,{status:204});
   }};
   vm.runInNewContext(result.outputText,sandbox);
-  const invoke=(headers={Authorization:'Bearer test-token'})=>sandbox.exports.default.fetch(new Request('https://invalid.example',{method:'POST',headers,body:JSON.stringify({clientId:'c',action:'push_stocks'})}));
+  const invoke=(headers={Authorization:'Bearer test-token'},patch={})=>sandbox.exports.default.fetch(new Request('https://invalid.example',{method:'POST',headers,body:JSON.stringify({clientId:'c',action:'push_stocks',...patch})}));
   current={1:99,2:100};
   assert.equal((await invoke()).status,200);
   assert.deepEqual(calls,[['2',99]]);
   calls=[]; assert.equal((await (await invoke()).json()).sent,0); assert.deepEqual(calls,[]);
   current={1:1,2:2}; desired=3;
-  assert.equal((await invoke({'x-wms-cron-token':'cron-test'})).status,200); assert.deepEqual(calls,[['1',3]]);
+  assert.equal((await invoke({'x-wms-cron-token':'cron-test'})).status,200); assert.deepEqual(calls,[['1',3],['2',0]]);
   calls=[]; current={1:3,2:5}; desired=2;
-  assert.equal((await invoke()).status,200); assert.deepEqual(calls,[['1',2],['2',2]]);
+  assert.equal((await invoke()).status,200); assert.deepEqual(calls,[['1',2],['2',0]]);
   assert.equal((await invoke({})).status,401);
   assert.deepEqual((await Promise.all([invoke(),invoke()])).map(r=>r.status).sort(),[200,409]);
-  console.log('WB mock: 100→99 on both warehouses, unchanged values, low-stock no refill, secondary reduction, cron and missing credentials');
+
+  calls=[]; current={1:0,2:3,3:3}; desired=0;
+  warehouseIds=['404','1','2','3'];
+  failingReads.add('404');
+  failingWrites.add('2');
+  const partial=await invoke();
+  assert.equal(partial.status,502);
+  const partialBody=await partial.json();
+  assert.match(partialBody.error,/404.*WB 404.*2.*WB 503/);
+  assert.deepEqual(calls,[['3',0]]);
+  assert.deepEqual(current,{1:0,2:3,3:0});
+  const failureMessage=stockHealth.wb_last_sync_error;
+  const lastSuccess=stockHealth.wb_last_synced_at;
+  assert.match(failureMessage,/WB 404/);
+  failingReads.clear();
+  failingWrites.clear();
+  warehouseIds=['1','2','3'];
+  assert.equal((await invoke(undefined,{changedBarcodes:['10']})).status,200);
+  assert.deepEqual(current,{1:0,2:0,3:0});
+  assert.equal(stockHealth.wb_last_sync_error,failureMessage);
+  assert.equal(stockHealth.wb_last_synced_at,lastSuccess);
+  assert.equal((await invoke()).status,200);
+  assert.equal(stockHealth.wb_last_sync_error,null);
+  calls=[]; desired=4;
+  assert.equal((await invoke()).status,200);
+  assert.deepEqual(calls,[['1',4],['2',4],['3',4]]);
+  console.log('WB mock: synchronized balances, low-stock cutoff, failed warehouse isolation, retry, durable status and authentication');
 }
 await db.close();

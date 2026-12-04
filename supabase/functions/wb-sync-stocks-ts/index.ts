@@ -89,6 +89,7 @@ export default {
 
     if (req.method !== 'POST') return json({ error: 'POST required' }, 405);
     let releaseLease: (() => Promise<void>) | undefined;
+    let recordStockFailure: ((message: string) => Promise<void>) | undefined;
     try {
       const { clientId, action, changedBarcodes } = await req.json();
       if (!clientId) return json({ error: 'clientId обязателен' }, 400);
@@ -165,14 +166,20 @@ export default {
       releaseLease = async () => {
         await sb.from('wb_stock_sync_leases').delete().eq('client_id', clientId).eq('lease', lease);
       };
+      recordStockFailure = async (message) => {
+        const { error } = await sb.from('clients').update({ wb_last_sync_error: message.slice(0, 500) }).eq('id', clientId);
+        if (error) console.error('WB stock sync status could not be saved:', error.code);
+      };
 
       const { data: availableRows, error: availErr } = await sb.rpc('get_available_stock', {
         p_client_name: client.name,
       });
-      if (availErr) return json({ error: 'Не удалось рассчитать доступный остаток: ' + availErr.message }, 500);
+      if (availErr) throw new Error('Не удалось рассчитать доступный остаток: ' + availErr.message);
 
       if (!availableRows || availableRows.length === 0) {
-        return json({ error: 'Ни у одного товара клиента не указан штрихкод — нечего отправлять' }, 400);
+        const error = 'Ни у одного товара клиента не указан штрихкод — нечего отправлять';
+        await recordStockFailure(error);
+        return json({ error }, 400);
       }
 
       const filter = Array.isArray(changedBarcodes) ? new Set(changedBarcodes.map(String)) : null;
@@ -203,90 +210,109 @@ export default {
         bySize.set(chrtId, Math.min(bySize.get(chrtId) ?? amount, amount));
       }
       const baseStocks = Array.from(bySize, ([chrtId, amount]) => ({ chrtId, amount }));
-      if (!baseStocks.length) return json({ error: 'Штрихкоды остатков не сопоставлены с размерами карточек WB', missingBarcodes }, 409);
+      if (!baseStocks.length) {
+        const error = 'Штрихкоды остатков не сопоставлены с размерами карточек WB';
+        await recordStockFailure(error);
+        return json({ error, missingBarcodes }, 409);
+      }
       const results: any[] = [];
       const skippedAll = new Set<string>();
       for (const warehouseId of warehouseIds) {
-        const isPrimary = warehouseId === primaryWarehouseId;
-        const current = new Map<number, number>();
-        // WB уменьшает остаток склада-источника заказа до нашей синхронизации.
-        // Считываем фактические значения, чтобы не отправлять прежний остаток
-        // и не пополнять дополнительные склады на низком остатке.
-        for (let i = 0; i < baseStocks.length; i += 1000) {
-          const chrtIds = baseStocks.slice(i, i + 1000).map(row => row.chrtId);
-          const response = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
-            method: 'POST',
-            headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chrtIds }),
-          });
-          if (!response.ok) throw new Error(`Не удалось получить остатки склада ${warehouseId}: WB ${response.status}`);
-          const snapshot = await response.json();
-          if (!Array.isArray(snapshot.stocks)) throw new Error(`WB вернул неверный формат остатков склада ${warehouseId}`);
-          for (const row of snapshot.stocks) {
-            if (Number.isSafeInteger(row.chrtId) && Number.isInteger(row.amount) && row.amount >= 0) {
-              current.set(row.chrtId, row.amount);
+        try {
+          const isPrimary = warehouseId === primaryWarehouseId;
+          const current = new Map<number, number>();
+          // WB уменьшает остаток склада-источника заказа до нашей синхронизации.
+          // Считываем фактические значения, чтобы не отправлять прежний остаток
+          // и закрыть продажи на дополнительных складах при низком остатке.
+          for (let i = 0; i < baseStocks.length; i += 1000) {
+            const chrtIds = baseStocks.slice(i, i + 1000).map(row => row.chrtId);
+            const response = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
+              method: 'POST',
+              signal: AbortSignal.timeout(6000),
+              headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chrtIds }),
+            });
+            if (!response.ok) throw new Error(`не удалось прочитать остатки (WB ${response.status})`);
+            const snapshot = await response.json();
+            if (!Array.isArray(snapshot.stocks)) throw new Error('WB вернул неверный формат остатков');
+            for (const row of snapshot.stocks) {
+              if (Number.isSafeInteger(row.chrtId) && Number.isInteger(row.amount) && row.amount >= 0) {
+                current.set(row.chrtId, row.amount);
+              }
             }
           }
-        }
-        const stocks = baseStocks.flatMap((row) => {
-          const previous = current.get(row.chrtId);
-          const lowStockSecondary = !isPrimary && row.amount <= lowStockThreshold;
-          if (lowStockSecondary && previous === undefined) return [];
-          const amount = lowStockSecondary ? Math.min(previous!, row.amount) : row.amount;
-          return amount === previous ? [] : [{ chrtId: row.chrtId, amount }];
-        });
-        if (!stocks.length) {
-          results.push({ warehouseId, ok: true, sent: 0, skipped: 0 });
-          continue;
-        }
-        for (let i = 0; i < stocks.length; i += 1000) {
-          let batch = stocks.slice(i, i + 1000);
-          const skippedSgt = new Set<string>();
-          let resp: Response | null = null;
-          let errText = '';
-          for (let attempt = 0; attempt < 3; attempt++) {
-            if (!batch.length) break;
-            resp = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
-              method: 'PUT',
-              headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ stocks: batch }),
-            });
-            if (resp.status === 200 || resp.status === 204) break;
-            errText = await resp.text();
-            if (resp.status !== 409) break;
-            let bad: string[] = [];
-            try {
-              const parsed = JSON.parse(errText);
-              for (const e of (Array.isArray(parsed) ? parsed : [parsed])) {
-                if (e && e.code === 'CargoWarehouseRestrictionSGT' && Array.isArray(e.data)) {
-                  bad = bad.concat(e.data.map((d: any) => String(d.chrtId)));
+          const stocks = baseStocks.flatMap((row) => {
+            const previous = current.get(row.chrtId);
+            const lowStockSecondary = !isPrimary && row.amount <= lowStockThreshold;
+            if (lowStockSecondary && previous === undefined) return [];
+            const amount = lowStockSecondary ? 0 : row.amount;
+            return amount === previous ? [] : [{ chrtId: row.chrtId, amount }];
+          });
+          if (!stocks.length) {
+            results.push({ warehouseId, ok: true, sent: 0, skipped: 0 });
+            continue;
+          }
+          for (let i = 0; i < stocks.length; i += 1000) {
+            let batch = stocks.slice(i, i + 1000);
+            const skippedSgt = new Set<string>();
+            let resp: Response | null = null;
+            let errText = '';
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (!batch.length) break;
+              resp = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
+                method: 'PUT',
+                signal: AbortSignal.timeout(6000),
+                headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ stocks: batch }),
+              });
+              if (resp.status === 200 || resp.status === 204) break;
+              errText = await resp.text();
+              if (resp.status !== 409) break;
+              let bad: string[] = [];
+              try {
+                const parsed = JSON.parse(errText);
+                for (const e of (Array.isArray(parsed) ? parsed : [parsed])) {
+                  if (e && e.code === 'CargoWarehouseRestrictionSGT' && Array.isArray(e.data)) {
+                    bad = bad.concat(e.data.map((d: any) => String(d.chrtId)));
+                  }
                 }
-              }
-            } catch (_e) {}
-            if (!bad.length) break;
-            bad.forEach((b) => skippedSgt.add(b));
-            batch = batch.filter((s: any) => !skippedSgt.has(String(s.chrtId)));
+              } catch (_e) {}
+              if (!bad.length) break;
+              bad.forEach((b) => skippedSgt.add(b));
+              batch = batch.filter((s: any) => !skippedSgt.has(String(s.chrtId)));
+            }
+            const ok = !!resp && (resp.status === 200 || resp.status === 204);
+            if (ok || (!batch.length && skippedSgt.size)) {
+              skippedSgt.forEach(s => skippedAll.add(s));
+              results.push({ warehouseId, ok: true, sent: batch.length, skipped: skippedSgt.size, lowStockMode: !isPrimary && baseStocks.some((s: any) => s.amount <= lowStockThreshold) });
+            } else {
+              results.push({ warehouseId, ok: false, status: resp?.status || null, error: errText.slice(0, 500) });
+            }
           }
-          const ok = !!resp && (resp.status === 200 || resp.status === 204);
-          if (ok || (!batch.length && skippedSgt.size)) {
-            skippedSgt.forEach(s => skippedAll.add(s));
-            results.push({ warehouseId, ok: true, sent: batch.length, skipped: skippedSgt.size, lowStockMode: !isPrimary && baseStocks.some((s: any) => s.amount <= lowStockThreshold) });
-          } else {
-            results.push({ warehouseId, ok: false, status: resp?.status || null, error: errText.slice(0, 500) });
-          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          results.push({ warehouseId, ok: false, error: message.slice(0, 250) });
         }
       }
       const failed = results.filter(r => !r.ok);
       if (failed.length) {
-        const summary = failed.map(r => `${r.warehouseId}: ${r.status || 'ошибка'} ${r.error}`).join('; ');
-        await sb.from('clients').update({ wb_last_sync_error: summary.slice(0, 500) }).eq('id', clientId);
-        return json({ ok: false, warehouses: results, error: `Не удалось обновить остатки на всех выбранных складах: ${summary}` }, 502);
+        const summary = failed.map(r => `склад ${r.warehouseId}: ${r.status ? 'WB '+r.status+' ' : ''}${r.error}`).join('; ');
+        const error = `Не удалось обновить остатки на всех выбранных складах: ${summary}`;
+        await recordStockFailure(error);
+        return json({ ok: false, warehouses: results, error }, 502);
       }
       const mappingWarning = missingBarcodes.length ? `Штрихкоды без размера WB: ${missingBarcodes.length}` : null;
-      await sb.from('clients').update({ wb_last_synced_at: new Date().toISOString(), wb_last_sync_error: mappingWarning }).eq('id', clientId);
+      // A filtered push cannot confirm that a previous error on another product is resolved.
+      if (!filter) {
+        await sb.from('clients').update({ wb_last_synced_at: new Date().toISOString(), wb_last_sync_error: mappingWarning }).eq('id', clientId);
+      } else if (mappingWarning && !client.wb_last_sync_error) {
+        await sb.from('clients').update({ wb_last_sync_error: mappingWarning }).eq('id', clientId);
+      }
       return json({ ok: true, sent: results.reduce((sum, row) => sum + row.sent, 0), skipped: skippedAll.size, skippedSgtSizeIds: Array.from(skippedAll), missingBarcodes, warehouses: results, primaryWarehouseId, lowStockThreshold });
     } catch (e) {
-      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+      const error = e instanceof Error ? e.message : String(e);
+      if (recordStockFailure) await recordStockFailure(error);
+      return json({ error }, 500);
     } finally {
       if (releaseLease) {
         try { await releaseLease(); } catch (e) { console.error('WB stock lease release:', e); }
