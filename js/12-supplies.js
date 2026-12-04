@@ -44,6 +44,62 @@ function supplyClientProducts(clientName){
     a.sku.localeCompare(b.sku,'ru',{numeric:true}) || (a.size||'').localeCompare(b.size||'','ru',{numeric:true}));
 }
 function supplyProductKey(p){ return p.sku+'~~'+(p.size||''); }
+function supplyDraftProductKey(p){ return JSON.stringify([p.sku.toUpperCase(), p.size||'']); }
+
+function supplyDraftCatalog(clientName){
+  const products = supplyClientProducts(clientName);
+  const byKey = new Map(products.map(p=>[supplyDraftProductKey(p), p]));
+  const byBarcode = new Map();
+  function addBarcode(barcode, item){
+    const code = normalizeInventoryBarcode(barcode);
+    const product = byKey.get(supplyDraftProductKey(item));
+    if(!code || !product) return;
+    if(!byBarcode.has(code)) byBarcode.set(code, new Set());
+    byBarcode.get(code).add(product);
+  }
+  for(const item of inventory){
+    if(item.client===clientName && (item.warehouseId||'MAIN')!=='BRAK') addBarcode(item.barcode, item);
+  }
+  for(const item of inventoryBarcodes){
+    if(item.clientName===clientName) addBarcode(item.barcode, item);
+  }
+  return {byKey, byBarcode};
+}
+
+function addSupplyDraftLine(items, line){
+  const key = supplyDraftProductKey(line);
+  const code = normalizeInventoryBarcode(line.barcode);
+  const existing = items.find(item=>supplyDraftProductKey(item)===key &&
+    normalizeInventoryBarcode(item.barcode)===code);
+  if(existing) existing.qty += line.qty;
+  else items.push(line);
+  return existing;
+}
+
+function supplyDraftConflict(items, catalog){
+  const byKey = new Map();
+  const byBarcode = new Map();
+  for(const item of items){
+    const key = supplyDraftProductKey(item);
+    const code = normalizeInventoryBarcode(item.barcode);
+    if(byKey.has(key) && byKey.get(key)!==code){
+      return `У артикула ${item.sku} несколько ШК на один размер. Укажите размер для каждого варианта.`;
+    }
+    byKey.set(key, code);
+    if(!code) continue;
+    const owners = catalog.byBarcode.get(code);
+    if((owners && (owners.size!==1 || supplyDraftProductKey([...owners][0])!==key)) ||
+       (byBarcode.has(code) && byBarcode.get(code)!==key)){
+      return `ШК ${item.barcode} относится к нескольким позициям. Проверьте артикулы, размеры и ШК.`;
+    }
+    const known = catalog.byKey.get(key);
+    if(known?.barcode && !owners){
+      return `У артикула ${item.sku} с этим размером в каталоге другой ШК. Уточните размер или исправьте ШК в Excel.`;
+    }
+    byBarcode.set(code, key);
+  }
+  return '';
+}
 
 // Шаблон Excel, уже заполненный товарами выбранного клиента: остаётся проставить количество.
 // Строки с пустым количеством при загрузке пропускаются, так что лишние товары удалять не нужно.
@@ -323,9 +379,12 @@ function addSupplyDraftItem(){
     if(!p){ toast('Этого товара уже нет в остатках клиента — выберите другой'); return; }
     sku = p.sku; size = p.size||''; name = p.name||p.sku; barcode = p.barcode||'';
   }
-  const existing = draftSupplyItems.find(d=>d.sku===sku && (d.size||'')===size);
-  if(existing) existing.qty += qty;
-  else draftSupplyItems.push({sku, size, name, qty, barcode});
+  const catalog = supplyDraftCatalog(client.name);
+  const known = catalog.byKey.get(supplyDraftProductKey({sku,size}));
+  const owners = catalog.byBarcode.get(normalizeInventoryBarcode(barcode));
+  if(known && (!barcode || (owners?.size===1 && owners.has(known)))) barcode = known.barcode || barcode;
+  if(known) sku = known.sku;
+  const existing = addSupplyDraftLine(draftSupplyItems, {sku, size, name, qty, barcode, editableSize:selected==='__new__'});
   toast(`Добавлено: ${name}${size?` (${size})`:''} — ${qty} шт${existing?` (теперь ${existing.qty})`:''}`);
   renderSuppliesCreatePanel();
   const search = document.getElementById('supplyManualSearch');
@@ -339,6 +398,20 @@ function setSupplyDraftQty(idx, value){
   item.qty = q;
   const el = document.getElementById('supplyDraftSummary');
   if(el) el.textContent = supplyDraftSummaryText();
+}
+function setSupplyDraftSize(idx, value){
+  const item = draftSupplyItems[idx];
+  if(!item?.editableSize) return;
+  item.size = value.trim();
+  const client = clients.find(c=>c.id===draftSupplyClientId);
+  if(!client) return;
+  const conflict = supplyDraftConflict(draftSupplyItems, supplyDraftCatalog(client.name));
+  const message = document.getElementById('supplyDraftConflict');
+  message.hidden = !conflict;
+  message.textContent = conflict;
+  const button = document.getElementById('createSupplyBtn');
+  button.disabled = !!conflict;
+  button.className = 'btn ' + (conflict ? 'btn-ghost' : 'btn-accent');
 }
 function removeSupplyDraftItem(idx){
   draftSupplyItems.splice(idx, 1);
@@ -371,13 +444,16 @@ async function setDraftSupplyClient(id){
 function handleSupplyExcelUpload(inputEl){
   const file = inputEl.files[0];
   if(!file) return;
+  const client = clients.find(c=>c.id===draftSupplyClientId);
+  if(!client){ toast('Выберите клиента перед загрузкой Excel'); inputEl.value = ''; return; }
   const reader = new FileReader();
   reader.onload = async function(e){
     try{
       const workbook = XLSX.read(new Uint8Array(e.target.result), {type:'array'});
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(sheet, {header:1, defval:''});
-      const client = clients.find(c=>c.id===draftSupplyClientId);
+      if(draftSupplyClientId!==client.id){ inputEl.value = ''; return; }
+      const catalog = supplyDraftCatalog(client.name);
       const items = [];
       let unmatched = 0;
       for(let i=1;i<rows.length;i++){ // строка 0 — заголовок
@@ -385,28 +461,23 @@ function handleSupplyExcelUpload(inputEl){
         if(!row || !row.length) continue;
         const sku = String(row[0]||'').trim().toUpperCase();
         const nameFromFile = String(row[1]||'').trim();
-        const size = String(row[2]||'').trim();
-        const barcode = String(row[3]||'').trim();
+        const size = String(row[2]??'').trim();
+        const barcode = String(row[3]??'').trim();
         const qty = parseInt(row[4]) || 0;
         if(!sku || qty<=0) continue;
         // Сначала связываем строку Excel с уже существующей карточкой по штрихкоду.
         // Это сохраняет SKU/размер исходной карточки WB, даже если в файле другой регистр
         // артикула, размер «—» или EAN записан без ведущего нуля.
-        const byBarcode = barcode && client ? findInventoryItemByBarcode(barcode, client.name) : null;
-        const skuMatches = inventory.filter(x=>
-          x.sku.toLowerCase()===sku.toLowerCase() &&
-          (x.client||'')===(client?client.name:(x.client||'')) &&
-          (x.size||'')===size
-        );
-        const invItem = byBarcode || (skuMatches.length===1 ? skuMatches[0] : null);
+        const owners = catalog.byBarcode.get(normalizeInventoryBarcode(barcode));
+        const byBarcode = owners?.size===1 ? [...owners][0] : null;
+        const bySku = catalog.byKey.get(supplyDraftProductKey({sku,size}));
+        const invItem = byBarcode || ((!barcode || (!owners && !bySku?.barcode)) ? bySku : null);
         const resolvedSku = invItem ? invItem.sku : sku;
         const resolvedSize = invItem ? (invItem.size||'') : size;
         const name = nameFromFile || (invItem ? invItem.name : sku);
-        const finalBarcode = barcode || (invItem ? invItem.barcode||'' : '');
+        const finalBarcode = invItem?.barcode || barcode;
         if(!invItem) unmatched++;
-        const existing = items.find(d=>d.sku===resolvedSku && (d.size||'')===resolvedSize);
-        if(existing) existing.qty += qty;
-        else items.push({sku:resolvedSku, size:resolvedSize, name, qty, barcode: finalBarcode});
+        addSupplyDraftLine(items, {sku:resolvedSku, size:resolvedSize, name, qty, barcode:finalBarcode, editableSize:!byBarcode && (!invItem || !!barcode)});
       }
       if(items.length===0){
         toast('В файле не найдено строк с артикулом и количеством — заполните столбец «Кол-во»');
@@ -415,7 +486,7 @@ function handleSupplyExcelUpload(inputEl){
       }
       if(draftSupplyItems.length){
         const ok = await customConfirm(`В списке уже ${draftSupplyItems.length} поз. Заменить их содержимым файла (${items.length} SKU)?`, {okText:'Заменить'});
-        if(!ok){ inputEl.value = ''; return; }
+        if(!ok || draftSupplyClientId!==client.id){ inputEl.value = ''; return; }
       }
       draftSupplyItems = items;
       draftSupplyFileName = file.name;
@@ -433,11 +504,16 @@ function createSupply(){
   const client = clients.find(c=>c.id===draftSupplyClientId);
   if(!client){ toast('Выберите клиента склада / ИП'); return; }
   if(draftSupplyItems.length===0){ toast('Добавьте позиции: загрузите Excel или добавьте товары вручную'); return; }
+  const conflict = supplyDraftConflict(draftSupplyItems, supplyDraftCatalog(client.name));
+  if(conflict){ toast(conflict); return; }
   const requiresKiz = document.getElementById('draftSupplyRequiresKiz').checked;
   const warehouseId = document.getElementById('supplyWarehouseSelect').value || 'MAIN';
   const id = 'ПС-' + Date.now();
   const createdAt = new Date();
-  const items = draftSupplyItems.map(d=>({...d, receivedQty:0}));
+  const items = [];
+  for(const {sku, size, name, qty, barcode} of draftSupplyItems){
+    addSupplyDraftLine(items, {sku, size, name, qty, barcode, receivedQty:0});
+  }
   supplies.unshift({
     id, clientId: client.id, clientName: client.name,
     createdAt, items, status: 'planned', requiresKiz, warehouseId
@@ -470,12 +546,14 @@ function saveSupplyItemCounts(supplyId, item){
     .eq('supply_id', supplyId).eq('sku', item.sku);
   return item.size ? q.eq('size', item.size) : q.is('size', null);
 }
-function adjustSupplyItem(supplyId, sku, delta, size){
-  size = size || '';
+function adjustSupplyItem(supplyId, idx, delta){
   const supply = supplies.find(s=>s.id===supplyId);
+  const item = supply?.items[idx];
+  if(!item) return;
+  const sku = item.sku;
+  const size = item.size||'';
   const toBrak = !!receivingToBrak[supplyId];
   const warehouseId = toBrak ? 'BRAK' : (supply.warehouseId || 'MAIN');
-  const item = supply.items.find(i=>i.sku===sku && (i.size||'')===size);
   const defect = Math.min(item.defectQty||0, item.receivedQty);
   let diff;
   if(toBrak){
@@ -492,7 +570,8 @@ function adjustSupplyItem(supplyId, sku, delta, size){
   }
   const wasOver = item.receivedQty > item.qty;
   item.receivedQty += diff;
-  let inv = item.barcode ? findInventoryItemByBarcode(item.barcode, supply.clientName, warehouseId) : findInventoryItem(sku, supply.clientName, size, warehouseId);
+  let inv = findInventoryItem(sku, supply.clientName, size, warehouseId)
+    || findInventoryItemByBarcode(item.barcode, supply.clientName, warehouseId);
   if(!inv){
     inv = {sku, name: item.name, qty:0, client: supply.clientName, size, barcode: item.barcode||'', warehouseId};
     inventory.push(inv);
@@ -525,7 +604,7 @@ function addSupplyManualQty(supplyId, idx, mode){
     if(!raw || !Number.isInteger(delta) || delta === 0){ toast('Введите целое количество, например 24'); if(el) el.focus(); return; }
     if(Math.abs(delta) > 100000){ toast('Слишком большое количество — проверьте число'); return; }
   }
-  adjustSupplyItem(supplyId, item.sku, delta, item.size||'');
+  adjustSupplyItem(supplyId, idx, delta);
   const searchEl = document.getElementById('supplyItemsSearch');
   if(searchEl){ searchEl.focus(); searchEl.select(); }
   if(supply.requiresKiz && delta > 0) toast('Принято вручную — КИЗ по этим единицам не фиксируются');
@@ -1016,7 +1095,7 @@ function renderSupplyReceivingPanel(s){
             const diff = it.receivedQty - it.qty;
             const mismatch = diff !== 0;
             return `<div class="pick-row" ${mismatch?'style="background:var(--warn-bg)"':''}>
-              <div><div class="sku-name">${it.name}${it.size?` · размер ${it.size}`:''}</div><div class="sku-code mono">${it.sku}${it.barcode?` · ШК ${it.barcode}`:''}</div></div>
+              <div><div class="sku-name">${escapeHtml(it.name)}${it.size?` · размер ${escapeHtml(it.size)}`:''}</div><div class="sku-code mono">${escapeHtml(it.sku)}${it.barcode?` · ШК ${escapeHtml(it.barcode)}`:''}</div></div>
               <div class="qty-need">план ${it.qty} / факт ${it.receivedQty}${mismatch ? `<span style="color:var(--warn);font-weight:700;margin-left:8px">${diff>0?'+':''}${diff}</span>` : ''}${(it.defectQty||0)>0 ? `<span style="color:var(--warn);font-weight:700;margin-left:8px" title="Принято как брак — на складе «БРАК»">⚠ брак ${Math.min(it.defectQty, it.receivedQty)}</span>` : ''}</div>
             </div>`;
           }).join('')}
@@ -1088,7 +1167,7 @@ function renderSupplyReceivingPanel(s){
         <input class="search" id="supplyScanInput-${s.id}" placeholder="Штрихкод…" style="flex:1;min-width:240px${receivingToBrak[s.id]?';border-color:var(--warn)':''}" autocomplete="off" ${(s.requiresKiz && pendingKizItem)?'disabled':''}>
         ${s.requiresKiz ? `<input class="search mono" id="supplyKizInput-${s.id}" placeholder="КИЗ (Честный Знак)…" style="flex:1;min-width:240px" autocomplete="off" ${pendingKizItem?'':'disabled'}>` : ''}
       </div>
-      ${pendingKizItem ? `<div style="padding:8px 10px;background:var(--bg);border-radius:8px;font-size:12px;color:var(--ink-soft);margin-bottom:8px">Ожидается КИЗ для: <b>${pendingKizItem.name}</b></div>` : ''}
+      ${pendingKizItem ? `<div style="padding:8px 10px;background:var(--bg);border-radius:8px;font-size:12px;color:var(--ink-soft);margin-bottom:8px">Ожидается КИЗ для: <b>${escapeHtml(pendingKizItem.name)}</b></div>` : ''}
       <p style="font-size:12px;color:var(--ink-faint);margin:0 0 16px 0;line-height:1.5">${s.requiresKiz ? 'Сначала штрихкод товара, затем код каждой единицы (Честный Знак). Дубли КИЗ отклоняются автоматически.' : 'Сканируйте штрихкод товара из этой поставки — сразу услышите номер ячейки голосом. Принять можно больше или меньше плана — расхождение зафиксируется при завершении.'}</p>
       ${itemsListCollapsed ? `<button class="btn btn-ghost" style="margin:0 0 16px 0" onclick="toggleItemsListCollapse()">✋ Принять вручную, без сканера (товар без штрихкода)</button>` : `<p style="font-size:12px;color:var(--ink-faint);margin:-8px 0 16px 0;line-height:1.5">Без сканера: в строке товара впишите количество, нажмите «Принять» или Enter (число со знаком «−» уменьшает). «Всё» принимает остаток по плану.</p>`}
 
@@ -1119,16 +1198,17 @@ function renderSupplyReceivingPanel(s){
         </div>` + sortedItems.map(it=>{
           const done = it.receivedQty >= it.qty;
           const over = it.receivedQty > it.qty;
+          const idx = s.items.indexOf(it);
           return `<div class="pick-row supply-item-row ${done?'done':''}" data-q="${escapeHtml(((it.name||'')+' '+it.sku+' '+(it.barcode||'')+' '+(it.size||'')).toLowerCase())}" ${over?'style="background:var(--warn-bg)"':''}>
-            <div><div class="sku-name">${it.name}${it.size?` · размер ${it.size}`:''}</div><div class="sku-code mono">${it.sku}${it.barcode?` · ШК ${it.barcode}`:' · без штрихкода'}</div></div>
+            <div><div class="sku-name">${escapeHtml(it.name)}${it.size?` · размер ${escapeHtml(it.size)}`:''}</div><div class="sku-code mono">${escapeHtml(it.sku)}${it.barcode?` · ШК ${escapeHtml(it.barcode)}`:' · без штрихкода'}</div></div>
             <div style="display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap">
-              <button class="btn btn-ghost" style="padding:4px 9px" onclick="adjustSupplyItem('${s.id}','${it.sku}',-1,'${it.size||''}')">−</button>
+              <button class="btn btn-ghost" style="padding:4px 9px" onclick="adjustSupplyItem('${s.id}',${idx},-1)">−</button>
               <div class="qty-need" style="min-width:56px;text-align:center;${over?'color:var(--warn);font-weight:700':''}">${it.receivedQty}/${it.qty}${(it.defectQty||0)>0 ? `<span style="display:block;font-size:10px;color:var(--warn);font-weight:700" title="Принято как брак — на складе «БРАК»">⚠ брак ${Math.min(it.defectQty, it.receivedQty)}</span>` : ''}</div>
-              <button class="btn btn-ghost" style="padding:4px 9px" onclick="adjustSupplyItem('${s.id}','${it.sku}',1,'${it.size||''}')">+</button>
+              <button class="btn btn-ghost" style="padding:4px 9px" onclick="adjustSupplyItem('${s.id}',${idx},1)">+</button>
               <span style="width:1px;height:22px;background:var(--line);margin:0 2px"></span>
-              <input class="search mono" type="number" inputmode="numeric" step="1" id="supplyManualQty-${s.id}-${s.items.indexOf(it)}" placeholder="кол-во" title="Принять вручную без сканера: впишите количество и нажмите Enter" style="width:84px;padding:5px 8px" onkeydown="if(event.key==='Enter'){event.preventDefault();addSupplyManualQty('${s.id}',${s.items.indexOf(it)},'add');}">
-              <button class="btn btn-ghost" style="padding:4px 9px" onclick="addSupplyManualQty('${s.id}',${s.items.indexOf(it)},'add')">Принять</button>
-              ${it.receivedQty<it.qty ? `<button class="btn btn-ghost" style="padding:4px 9px" title="Принять весь остаток по плану" onclick="addSupplyManualQty('${s.id}',${s.items.indexOf(it)},'rest')">Всё (${it.qty-it.receivedQty})</button>` : ''}
+              <input class="search mono" type="number" inputmode="numeric" step="1" id="supplyManualQty-${s.id}-${idx}" placeholder="кол-во" title="Принять вручную без сканера: впишите количество и нажмите Enter" style="width:84px;padding:5px 8px" onkeydown="if(event.key==='Enter'){event.preventDefault();addSupplyManualQty('${s.id}',${idx},'add');}">
+              <button class="btn btn-ghost" style="padding:4px 9px" onclick="addSupplyManualQty('${s.id}',${idx},'add')">Принять</button>
+              ${it.receivedQty<it.qty ? `<button class="btn btn-ghost" style="padding:4px 9px" title="Принять весь остаток по плану" onclick="addSupplyManualQty('${s.id}',${idx},'rest')">Всё (${it.qty-it.receivedQty})</button>` : ''}
             </div>
           </div>`;
         }).join('')}
@@ -1189,7 +1269,8 @@ function renderSupplies(){
 function renderSuppliesCreatePanel(){
   const panel = document.getElementById('supplyCreatePanel');
   const client = clients.find(c=>c.id===draftSupplyClientId);
-  const canCreate = !!client && draftSupplyItems.length>0;
+  const conflict = client && supplyDraftConflict(draftSupplyItems, supplyDraftCatalog(client.name));
+  const canCreate = !!client && draftSupplyItems.length>0 && !conflict;
   const products = client ? supplyClientProducts(client.name) : [];
   const knownKeys = new Set(products.map(supplyProductKey));
 
@@ -1197,7 +1278,9 @@ function renderSuppliesCreatePanel(){
     <tr>
       <td data-label="Артикул" class="mono">${escapeHtml(d.sku)}${client && !knownKeys.has(d.sku+'~~'+(d.size||'')) ? ' <span style="font-size:10px;color:var(--accent);font-family:Inter,sans-serif" title="Такого товара у клиента ещё нет в остатках — он появится после приёмки">новый</span>' : ''}</td>
       <td data-label="Наименование">${escapeHtml(d.name)}</td>
-      <td data-label="Размер">${escapeHtml(d.size||'—')}</td>
+      <td data-label="Размер">${d.editableSize
+        ? `<input class="search" aria-label="Размер для ${escapeHtml(d.barcode||d.sku)}" placeholder="—" value="${escapeHtml(d.size)}" style="width:92px;padding:6px 10px" oninput="setSupplyDraftSize(${idx}, this.value)">`
+        : escapeHtml(d.size||'—')}</td>
       <td data-label="ШК" class="mono">${escapeHtml(d.barcode||'—')}</td>
       <td data-label="Кол-во"><input class="search mono" type="number" min="1" value="${d.qty}" style="width:84px;padding:6px 10px" onchange="setSupplyDraftQty(${idx}, this.value)"></td>
       <td style="text-align:right"><button class="btn btn-ghost" style="padding:4px 10px;color:var(--warn)" title="Убрать из списка" onclick="removeSupplyDraftItem(${idx})">✕</button></td>
@@ -1274,6 +1357,7 @@ function renderSuppliesCreatePanel(){
             <thead><tr><th>Артикул</th><th>Наименование</th><th>Размер</th><th>ШК</th><th>Кол-во</th><th></th></tr></thead>
             <tbody>${draftRows}</tbody>
           </table>
+          <p id="supplyDraftConflict" role="status" style="font-size:13px;color:var(--warn);margin:8px 0 0" ${conflict?'':'hidden'}>${escapeHtml(conflict||'')}</p>
         </div>
       ` : ''}
 
@@ -1282,7 +1366,7 @@ function renderSuppliesCreatePanel(){
         Требует приёмку по КИЗ (Честный Знак) — при сканировании штрихкода дополнительно попросит код каждой единицы
       </label>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
-        <button class="btn ${canCreate?'btn-accent':'btn-ghost'}" ${canCreate?'':'disabled'} onclick="createSupply()">Создать поставку</button>
+        <button id="createSupplyBtn" class="btn ${canCreate?'btn-accent':'btn-ghost'}" ${canCreate?'':'disabled'} onclick="createSupply()">Создать поставку</button>
         ${draftSupplyItems.length ? `<button class="btn btn-ghost" style="color:var(--warn)" onclick="clearSupplyDraft()">Очистить список</button>` : ''}
         <span id="supplyDraftSummary" style="font-size:12px;color:var(--ink-faint)">${supplyDraftSummaryText()}</span>
       </div>
@@ -1357,7 +1441,19 @@ function renderSuppliesTableWrap(){
         const code = input.value.trim();
         input.value='';
         if(!code) return;
+        const normalizedBarcode = normalizeInventoryBarcode(code);
         let item = supply.items.find(i=>i.barcode && i.barcode===code);
+        if(!item){
+          const matches = supply.items.filter(i=>i.barcode && normalizeInventoryBarcode(i.barcode)===normalizedBarcode);
+          if(matches.length===1) item = matches[0];
+        }
+        if(!item){
+          const owners = supplyDraftCatalog(supply.clientName).byBarcode.get(normalizedBarcode);
+          if(owners?.size===1){
+            const product = [...owners][0];
+            item = supply.items.find(i=>supplyProductKey(i)===supplyProductKey(product));
+          }
+        }
         if(!item){
           const candidates = supply.items.filter(i=>i.sku===code);
           if(candidates.length===1) item = candidates[0];
@@ -1435,7 +1531,8 @@ async function finalizeSupplyItemReceipt(supply, item, barcode, kizCode){
   const wasOver = item.receivedQty > item.qty;
   item.receivedQty++;
   if(toBrak) item.defectQty = (item.defectQty||0) + 1;
-  let inv = barcode ? findInventoryItemByBarcode(barcode, supply.clientName, warehouseId) : findInventoryItem(sku, supply.clientName, size, warehouseId);
+  let inv = findInventoryItem(sku, supply.clientName, size, warehouseId)
+    || findInventoryItemByBarcode(barcode, supply.clientName, warehouseId);
   if(!inv){
     inv = {sku, name: item.name, qty:0, client: supply.clientName, size, barcode: barcode||'', warehouseId};
     inventory.push(inv);
