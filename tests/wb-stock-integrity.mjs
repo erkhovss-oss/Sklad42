@@ -131,6 +131,50 @@ for(const status of ['pending','rejected','attached','verify_failed']){
   assert.ok(!label.includes(segments[0].slice(0,18)));
 }
 
+const shipmentCalls = [];
+const shipmentMessages = [];
+const shipmentRequests = [];
+const shipment = vm.createContext({
+  clients:[{id:'c'}], fbsCloseSelectedOrders:[], fbsActiveLoad:{promise:null},
+  fbsTabOf:order=>order.supplierStatus, isOrderPicked:()=>true,
+  fbsAssemblyScreenOpen:()=>false, renderFbsBody(){},
+  toast:message=>shipmentMessages.push(message),
+  openSupplyShipment:(_clientId,orders,supplyId)=>shipmentCalls.push([supplyId,...orders.map(o=>o.orderId)]),
+  sb:{functions:{invoke:async(_slug,{body})=>{
+    shipmentRequests.push([body.action,body.wbSupplyId]);
+    return shipment.serverResponse;
+  }}},
+  loadActiveFbsOrders:async()=>{
+    shipment.fbsOrders=shipment.reloadedOrders;
+    return true;
+  },
+});
+vm.runInContext(fbs.slice(fbs.indexOf('const fbsKizRechecks'),fbs.indexOf('function renderFbsGroupedBySupply')),shipment);
+vm.runInContext(fbs.slice(fbs.indexOf('function kizIsMissing'),fbs.indexOf('function renderKizStatusLabel')),shipment);
+vm.runInContext(fbs.slice(fbs.indexOf('async function closeFbsSupply'),fbs.indexOf('function printFbsPickList')),shipment);
+const missingOrder = {orderId:101,clientId:'c',wbSupplyId:'WB-GI-100',supplierStatus:'confirm',requiresKiz:true,kizStatus:'missing'};
+const attachedOrder = {...missingOrder,kizStatus:'attached',kizCode:'synthetic'};
+shipment.fbsOrders=[missingOrder];
+shipment.reloadedOrders=[attachedOrder];
+shipment.serverResponse={data:{ok:true}};
+await Promise.all([shipment.closeFbsSupply('c','WB-GI-100'),shipment.closeFbsSupply('c','WB-GI-100')]);
+assert.deepEqual(shipmentRequests,[['recheck_pending_kiz','WB-GI-100']]);
+assert.deepEqual(shipmentCalls,[['WB-GI-100',101]]);
+shipment.fbsOrders=[missingOrder];
+shipment.reloadedOrders=[missingOrder];
+await shipment.closeFbsSupply('c','WB-GI-100');
+assert.equal(shipmentCalls.length,1);
+assert.match(shipmentMessages.at(-1),/После сверки .*№101/);
+shipment.serverResponse={error:{context:{status:429}}};
+await shipment.closeFbsSupply('c','WB-GI-100');
+assert.equal(shipmentCalls.length,1);
+assert.match(shipmentMessages.at(-1),/WB ограничил запросы/);
+shipment.serverResponse={data:{ok:true}};
+shipment.reloadedOrders=[{...attachedOrder,orderId:102}];
+await shipment.closeFbsSupply('c','WB-GI-100');
+assert.equal(shipmentCalls.length,1);
+assert.match(shipmentMessages.at(-1),/Состав поставки изменился/);
+
 const db=new PGlite();
 await db.exec(`
 create role anon; create role authenticated; create role service_role;
@@ -142,7 +186,9 @@ create function has_permission(text) returns bool language sql as 'select true';
 create schema vault;
 create table vault.decrypted_secrets(name text, decrypted_secret text);
 create schema net;
-create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int) returns int language sql as 'select 1';
+create table net.mock_requests(body jsonb);
+create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int)
+  returns int language sql as 'insert into net.mock_requests values (body); select 1';
 create table clients (id text, name text, stock_allocation_mode text, wb_connected bool, wb_key text, wb_auto_sync bool, wb_warehouse_id text);
 create table inventory (sku text,client_name text,size text,warehouse_id text, qty int, name text, barcode text, is_kit bool, kit_mode text, wb_allocated_qty int, ozon_allocated_qty int, safety_buffer int, primary key(sku,client_name,size,warehouse_id));
 create table inventory_barcodes(barcode text,sku text,client_name text,size text);
@@ -183,6 +229,18 @@ await db.exec("insert into wb_supply_daily_numbers values ('cabinet-c', (now() a
 assert.equal(await first("select next_wb_supply_name('cabinet-c')"),`Телепак - ${dateInMoscow} - 1`);
 assert.equal(await first("select has_function_privilege('authenticated','public.next_wb_supply_name(text)','execute')"),false);
 await db.exec(`select trigger_wb_fetch_new(); select trigger_wb_push_stocks(); select trigger_wb_recheck_pending_kiz();`);
+await db.exec(`
+  insert into wb_orders (order_id,client_id,supplier_status,kiz_status) values
+    (10001,'missing-only','confirm','missing'), (10002,'missing-only','confirm','missing'),
+    (10003,'historical-only','complete','missing');
+  truncate net.mock_requests;
+  select trigger_wb_recheck_pending_kiz();
+`);
+assert.deepEqual(await first("select array_agg(body->>'clientId' order by body->>'clientId') from net.mock_requests"),['c','missing-only']);
+await db.exec("delete from wb_orders where order_id between 10001 and 10003;");
+for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await first("select has_function_privilege($1,'public.trigger_wb_recheck_pending_kiz()','execute')",[role]),role==='service_role');
+}
 assert.equal(await first("select wb_available from get_available_stock('C') where sku='A'"),97);
 const deduct=(id,sku)=>first("select wb_fbs_deduct($1,'c',$2,'','MAIN','staff','Tester')",[id,sku]);
 const restore=(id,sku,mode)=>first("select wb_fbs_restore($1,'c',$2,'','MAIN',$3,'synthetic','staff','Tester')",[id,sku,mode]);
