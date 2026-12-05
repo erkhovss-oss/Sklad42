@@ -922,34 +922,38 @@ const fbsSupplyCreatedFormat = new Intl.DateTimeFormat('ru-RU',{
   hourCycle:'h23', timeZone:'Europe/Moscow'
 });
 const fbsKizRechecks = new Set();
-async function recheckFbsSupplyKiz(clientId, wbSupplyId, button){
-  if(fbsKizRechecks.has(wbSupplyId)) return;
+async function syncFbsSupplyKiz(clientId, wbSupplyId){
+  if(fbsKizRechecks.has(wbSupplyId)) return false;
   fbsKizRechecks.add(wbSupplyId);
-  button.disabled = true;
-  button.textContent = 'Сверяем КИЗ…';
+  renderFbsBody();
   try{
     const { data, error } = await sb.functions.invoke('wb-orders-ts', {body:{clientId, wbSupplyId, action:'recheck_pending_kiz'}});
     if(error || !data?.ok){
       toast(error?.context?.status===429
         ? 'WB ограничил запросы. Повторите сверку КИЗ через минуту'
         : 'Не удалось сверить КИЗ поставки с WB. Повторите позже');
-      return;
+      return false;
     }
     await fbsActiveLoad.promise;
     if(!await loadActiveFbsOrders()){
       toast('КИЗ сверены. Не удалось обновить список заказов');
-      return;
+      return false;
     }
-    const orders = fbsOrders.filter(o=>o.clientId===clientId && o.wbSupplyId===wbSupplyId && o.supplierStatus==='confirm');
-    const confirmed = orders.filter(o=>o.kizStatus==='attached').length;
-    const missing = orders.filter(kizIsMissing).length;
-    toast(`Сверка КИЗ. Привязано у WB: ${confirmed}. Проверьте вручную: ${missing}`);
+    return true;
   }catch{
     toast('Не удалось сверить КИЗ поставки с WB. Повторите позже');
+    return false;
   }finally{
     fbsKizRechecks.delete(wbSupplyId);
     if(!fbsAssemblyScreenOpen()) renderFbsBody();
   }
+}
+async function recheckFbsSupplyKiz(clientId, wbSupplyId){
+  if(!await syncFbsSupplyKiz(clientId, wbSupplyId)) return;
+  const orders = fbsOrders.filter(o=>o.clientId===clientId && o.wbSupplyId===wbSupplyId && o.supplierStatus==='confirm');
+  const confirmed = orders.filter(o=>o.kizStatus==='attached').length;
+  const missing = orders.filter(kizIsMissing).length;
+  toast(`Сверка КИЗ. Привязано у WB: ${confirmed}. Проверьте вручную: ${missing}`);
 }
 function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
   if(!rows.length) return '';
@@ -1021,8 +1025,8 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadSupplyBarcode('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">📥 QR поставки</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="event.stopPropagation();printSupplyBoxQr('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">🖨 QR грузомест</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadFbsKizExcel('${escapeHtml(g.supplyId)}','${escapeHtml(g.clientName)}')">📊 КИЗ (Excel)</button>` : ''}
-          ${!isDelivered && g.supplyId && g.orders.some(o=>o.requiresKiz || o.kizStatus) ? `<button class="btn btn-ghost" style="padding:6px 12px" ${fbsKizRechecks.has(g.supplyId)?'disabled':''} onclick="recheckFbsSupplyKiz('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId)}',this)">${fbsKizRechecks.has(g.supplyId)?'Сверяем КИЗ…':'Сверить КИЗ с WB'}</button>` : ''}
-          ${!isDelivered ? `<button class="btn btn-accent" style="padding:6px 12px" onclick="event.stopPropagation();closeFbsSupply('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId||'')}')">📦 Отгрузка поставки</button>` : ''}
+          ${!isDelivered && g.supplyId && g.orders.some(o=>o.requiresKiz || o.kizStatus) ? `<button class="btn btn-ghost" style="padding:6px 12px" ${fbsKizRechecks.has(g.supplyId)?'disabled':''} onclick="recheckFbsSupplyKiz('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId)}')">${fbsKizRechecks.has(g.supplyId)?'Сверяем КИЗ…':'Сверить КИЗ с WB'}</button>` : ''}
+          ${!isDelivered ? `<button class="btn btn-accent" style="padding:6px 12px" ${fbsKizRechecks.has(g.supplyId)?'disabled':''} onclick="event.stopPropagation();closeFbsSupply('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId||'')}')">📦 Отгрузка поставки</button>` : ''}
           <span style="font-size:18px;color:var(--ink-faint);cursor:pointer" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">${isExpanded?'▾':'▸'}</span>
         </div>
         ${isExpanded ? `
@@ -3015,12 +3019,24 @@ async function closeFbsSupply(explicitClientId, explicitSupplyId){
     toast('У клиента несколько поставок — нажмите «Отгрузка поставки» в строке нужной поставки');
     return;
   }
-  const allConfirmed = shipSupplyId ? confirmedAll.filter(o=>o.wbSupplyId===shipSupplyId) : confirmedAll;
   if(!shipSupplyId && supplyKeys.length === 1 && supplyKeys[0]) shipSupplyId = supplyKeys[0];
-  const selected = fbsCloseSelectedOrders.filter(id=>allConfirmed.some(o=>o.orderId===id));
-  const isPartial = selected.length>0 && selected.length<allConfirmed.length;
-  const toClose = isPartial ? allConfirmed.filter(o=>selected.includes(o.orderId)) : allConfirmed;
-  const toHold = isPartial ? allConfirmed.filter(o=>!selected.includes(o.orderId)) : [];
+  let allConfirmed = shipSupplyId ? confirmedAll.filter(o=>o.wbSupplyId===shipSupplyId) : confirmedAll;
+  if(!allConfirmed.length){ toast('В поставке нет заказов на сборке'); return; }
+  const selected = new Set(fbsCloseSelectedOrders.filter(id=>allConfirmed.some(o=>o.orderId===id)));
+  const isPartial = selected.size>0 && selected.size<allConfirmed.length;
+  const shouldShip = o=>!isPartial || selected.has(o.orderId);
+  const canCheckKiz = shipSupplyId && allConfirmed.some(o=>shouldShip(o) && (kizIsMissing(o) || o.kizStatus==='pending'));
+  if(canCheckKiz){
+    if(!await syncFbsSupplyKiz(clientId, shipSupplyId)) return;
+    const previousIds = new Set(allConfirmed.map(o=>o.orderId));
+    allConfirmed = fbsOrders.filter(o=>o.clientId===clientId && o.wbSupplyId===shipSupplyId && fbsTabOf(o)==='confirm');
+    if(allConfirmed.length!==previousIds.size || allConfirmed.some(o=>!previousIds.has(o.orderId))){
+      toast('Состав поставки изменился. Проверьте список заказов и снова нажмите «Отгрузка поставки»');
+      return;
+    }
+  }
+  const toClose = allConfirmed.filter(shouldShip);
+  const toHold = allConfirmed.filter(o=>!shouldShip(o));
 
   const unpicked = toClose.filter(o=>!isOrderPicked(o) && !o.outOfStock);
   if(unpicked.length){
@@ -3034,9 +3050,11 @@ async function closeFbsSupply(explicitClientId, explicitSupplyId){
     if(!await customConfirm(`⏳ У ${checkingKiz.length} заказ(ов) WB ещё проверяет КИЗ (${checkingKiz.slice(0,5).map(o=>'№'+o.orderId).join(', ')}). Обычно это занимает несколько минут.\n\nОтгружать, не дожидаясь проверки?`)) return;
   }
   if(missingKiz.length){
-    const names = missingKiz.slice(0,5).map(o=>`«${o.name||o.article}» (заказ №${o.orderId})`).join(', ');
+    const ids = missingKiz.slice(0,5).map(o=>'№'+o.orderId).join(', ');
     const more = missingKiz.length>5 ? ` и ещё ${missingKiz.length-5}` : '';
-    toast(`Отсканируйте обязательный КИЗ в «Режиме сборки»: ${names}${more}`);
+    toast(canCheckKiz
+      ? `После сверки КИЗ не подтверждён для заказов ${ids}${more}. Проверьте их маркировку в WB.`
+      : `Проверьте обязательный КИЗ для заказов ${ids}${more} в «Режиме сборки».`);
     return;
   }
   // Частичная отгрузка (отмечены галочками не все заказы) — всегда спрашиваем отдельно: остальные заказы WB перенесёт в другую поставку.
