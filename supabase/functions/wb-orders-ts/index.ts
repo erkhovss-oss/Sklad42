@@ -26,15 +26,25 @@ const rejectedKiz = new Set([
 ]);
 function wbSgtinCodes(item:any): string[] | null {
  const detail=Array.isArray(item.metaDetails) ? item.metaDetails.find((entry:any)=>entry?.key==="sgtin") : null;
- const value=detail?.value ?? (item.meta||item).sgtin?.value;
- if(value==="") return [];
- if(Array.isArray(value)) return value.every(code=>typeof code==="string") ? value : null;
- if(typeof value!=="string") return null;
- if(!value.startsWith("[")) return [value];
- try{
-  const parsed=JSON.parse(value);
-  return Array.isArray(parsed)&&parsed.every(code=>typeof code==="string") ? parsed : null;
- }catch{return null;}
+ const codes=parseSgtinCodes(detail?.value);
+ const legacy=parseSgtinCodes((item.meta||item).sgtin?.value);
+ if(codes?.length || legacy?.length) return codes?.length ? codes : legacy;
+ return detail?.value==null ? legacy : codes;
+}
+function parseSgtinCodes(value:unknown): string[] | null {
+ if(typeof value==="string"){
+  const text=value.trim();
+  if(text==="") return [];
+  if(!text.startsWith("[")) return [text];
+  try{value=JSON.parse(text);}catch{return null;}
+ }
+ if(!Array.isArray(value) || !value.every(code=>typeof code==="string")) return null;
+ return [...new Set(value.map(code=>code.trim()).filter(Boolean))];
+}
+function sameSgtin(local:string, remote:string){
+ if(local.replaceAll("\x1d","")===remote.replaceAll("\x1d","")) return true;
+ const full=(code:string)=>code.match(/^(01\d{14}21[\x21-\x7e]{1,20})\x1d(?:91|93)[\s\S]+$/)?.[1];
+ return full(local)===remote || full(remote)===local;
 }
 function kizVerdict(item:any){
  const detail=Array.isArray(item.metaDetails) ? item.metaDetails.find((entry:any)=>entry?.key==="sgtin") : null;
@@ -513,34 +523,60 @@ Deno.serve(async(req)=>{
     return json({ok:true,found,missingCount:missing.length,inserted,skippedWithoutStatus:missing.length-recovered.length});
    }
    case "recheck_pending_kiz":{
-    const {data:rows,error:readError}=await sb.from("wb_orders").select("order_id,kiz_code,kiz_status,kiz_updated_at")
-     .eq("client_id",clientId).or("kiz_status.eq.pending,and(supplier_status.eq.confirm,kiz_status.eq.attached)").order("kiz_updated_at",{ascending:true,nullsFirst:true}).limit(100);
-    if(readError) throw readError;
-    if(!rows?.length) return json({ok:true,checked:0});
-    const response=await wb("/api/marketplace/v3/orders/meta","POST",{orders:rows.map(o=>Number(o.order_id))});
-    const byId=new Map((response.orders||[]).map((item:any)=>[String(item.id??item.orderId),item]));
+    const supplyId=b.wbSupplyId;
+    if(supplyId!==undefined && (!staff || typeof supplyId!=="string" || !/^WB-GI-\d+$/.test(supplyId))){
+     return json({error:"Недоступна сверка КИЗ для этой поставки"},staff?400:403);
+    }
     let checked=0;
-    for(const o of rows){
-     const item=byId.get(String(o.order_id));
-     if(!item) continue;
-     const verdict=kizVerdict(item);
-     const codes=wbSgtinCodes(item);
-     const removed=codes?.length===0 && (verdict.decision==="required"||verdict.decision==="optional");
-     const replaced=o.kiz_status==="attached" && codes?.length && !codes.includes(o.kiz_code);
-     // A missing or different value may belong to an earlier scan while WB is processing a replacement.
-     if(o.kiz_status==="pending" && codes?.length && !codes.includes(o.kiz_code)) continue;
-     if(o.kiz_status==="pending" && removed && Date.now()-Date.parse(o.kiz_updated_at)<45000) continue;
-     if(o.kiz_status==="attached" && !removed && !replaced && verdict.status==="pending" && !verdict.decision) continue;
-     let query=sb.from("wb_orders").update({
-      kiz_code:removed||replaced ? null : o.kiz_code,
-      kiz_status:removed||replaced ? "missing" : verdict.status,
-      kiz_decision:removed||replaced ? null : verdict.decision,
-      kiz_updated_at:new Date().toISOString()
-     }).eq("client_id",clientId).eq("order_id",o.order_id).eq("kiz_status",o.kiz_status);
-     query=o.kiz_updated_at==null ? query.is("kiz_updated_at",null) : query.eq("kiz_updated_at",o.kiz_updated_at);
-     const {error}=await (o.kiz_code==null ? query.is("kiz_code",null) : query.eq("kiz_code",o.kiz_code));
-     if(error) throw error;
-     checked++;
+    const batchSize=100;
+    for(let offset=0;;offset+=batchSize){
+     const query=sb.from("wb_orders").select("order_id,kiz_code,kiz_status,kiz_updated_at,supplier_status")
+      .eq("client_id",clientId);
+     const {data:rows,error:readError}=await (supplyId
+      ? query.eq("wb_supply_id",supplyId).eq("supplier_status","confirm").order("order_id").range(offset,offset+batchSize-1)
+      : query.or("kiz_status.eq.pending,and(supplier_status.eq.confirm,kiz_status.in.(attached,missing))")
+       .order("kiz_updated_at",{ascending:true,nullsFirst:true}).order("order_id").limit(batchSize));
+     if(readError) throw readError;
+     if(!rows?.length) break;
+     const response=await wb("/api/marketplace/v3/orders/meta","POST",{orders:rows.map(o=>Number(o.order_id))});
+     const byId=new Map((response.orders||[]).map((item:any)=>[String(item.id??item.orderId),item]));
+     for(const o of rows){
+      const item=byId.get(String(o.order_id));
+      if(!item) continue;
+      const verdict=kizVerdict(item);
+      const codes=wbSgtinCodes(item);
+      const emptyDecision=verdict.decision==="required"||verdict.decision==="optional";
+      const removed=codes?.length===0 && emptyDecision;
+      const remoteCode=codes?.length===1 ? codes[0] : null;
+      const sameCode=Boolean(remoteCode && o.kiz_code && sameSgtin(o.kiz_code,remoteCode));
+      const recentScan=Date.now()-Date.parse(o.kiz_updated_at)<45000;
+      const rejectedWithoutCode=!codes?.length && verdict.status==="rejected" && !emptyDecision &&
+       o.kiz_status==="pending" && o.kiz_code && !recentScan;
+      if(removed){
+       if(o.kiz_status!=="missing" && o.kiz_status!=="attached" && o.kiz_status!=="pending") continue;
+       if(o.kiz_status==="pending" && recentScan) continue;
+      }else if(!rejectedWithoutCode){
+       if(!remoteCode || emptyDecision || (!verdict.decision && o.kiz_status!=="pending")) continue;
+       // WB may still be returning the previous code while a new scan is being validated.
+       if(o.kiz_status==="pending" && o.kiz_code && !sameCode) continue;
+       if(!sameCode && !o.kiz_code && !verdict.decision) continue;
+      }
+      const keepLocal=rejectedWithoutCode || (sameCode && o.kiz_code.length>=remoteCode!.length);
+      let update=sb.from("wb_orders").update({
+       kiz_code:removed ? null : keepLocal ? o.kiz_code : remoteCode,
+       kiz_status:removed ? "missing" : verdict.status,
+       kiz_decision:removed ? null : verdict.decision,
+       kiz_updated_at:new Date().toISOString()
+      }).eq("client_id",clientId).eq("order_id",o.order_id);
+      update=o.supplier_status==null ? update.is("supplier_status",null) : update.eq("supplier_status",o.supplier_status);
+      if(supplyId) update=update.eq("wb_supply_id",supplyId);
+      update=o.kiz_status==null ? update.is("kiz_status",null) : update.eq("kiz_status",o.kiz_status);
+      update=o.kiz_updated_at==null ? update.is("kiz_updated_at",null) : update.eq("kiz_updated_at",o.kiz_updated_at);
+      const {error}=await (o.kiz_code==null ? update.is("kiz_code",null) : update.eq("kiz_code",o.kiz_code));
+      if(error) throw error;
+      checked++;
+     }
+     if(!supplyId || rows.length<batchSize) break;
     }
     return json({ok:true,checked});
    }
@@ -559,7 +595,7 @@ Deno.serve(async(req)=>{
     const item=(d.orders||[]).find((row:any)=>Number(row.id??row.orderId)===id);
     if(item){
      const codes=wbSgtinCodes(item);
-     if(codes?.includes(kiz) || (codes===null && !o.kiz_code)) ({status,decision}=kizVerdict(item));
+     if(codes?.some(code=>sameSgtin(kiz,code)) || (codes===null && !o.kiz_code)) ({status,decision}=kizVerdict(item));
     }
    }catch(e){warning="WB пока не вернул решение по маркировке";}
    await updateOrder(id,{kiz_code:kiz,kiz_status:status,kiz_decision:decision,kiz_updated_at:new Date().toISOString(),requires_kiz:true});
