@@ -921,6 +921,36 @@ const fbsSupplyCreatedFormat = new Intl.DateTimeFormat('ru-RU',{
   day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit',
   hourCycle:'h23', timeZone:'Europe/Moscow'
 });
+const fbsKizRechecks = new Set();
+async function recheckFbsSupplyKiz(clientId, wbSupplyId, button){
+  if(fbsKizRechecks.has(wbSupplyId)) return;
+  fbsKizRechecks.add(wbSupplyId);
+  button.disabled = true;
+  button.textContent = 'Сверяем КИЗ…';
+  try{
+    const { data, error } = await sb.functions.invoke('wb-orders-ts', {body:{clientId, wbSupplyId, action:'recheck_pending_kiz'}});
+    if(error || !data?.ok){
+      toast(error?.context?.status===429
+        ? 'WB ограничил запросы. Повторите сверку КИЗ через минуту'
+        : 'Не удалось сверить КИЗ поставки с WB. Повторите позже');
+      return;
+    }
+    await fbsActiveLoad.promise;
+    if(!await loadActiveFbsOrders()){
+      toast('КИЗ сверены. Не удалось обновить список заказов');
+      return;
+    }
+    const orders = fbsOrders.filter(o=>o.clientId===clientId && o.wbSupplyId===wbSupplyId && o.supplierStatus==='confirm');
+    const confirmed = orders.filter(o=>o.kizStatus==='attached').length;
+    const missing = orders.filter(kizIsMissing).length;
+    toast(`Сверка КИЗ. Привязано у WB: ${confirmed}. Проверьте вручную: ${missing}`);
+  }catch{
+    toast('Не удалось сверить КИЗ поставки с WB. Повторите позже');
+  }finally{
+    fbsKizRechecks.delete(wbSupplyId);
+    if(!fbsAssemblyScreenOpen()) renderFbsBody();
+  }
+}
 function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
   if(!rows.length) return '';
   const groups = {};
@@ -991,6 +1021,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadSupplyBarcode('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">📥 QR поставки</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="event.stopPropagation();printSupplyBoxQr('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">🖨 QR грузомест</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadFbsKizExcel('${escapeHtml(g.supplyId)}','${escapeHtml(g.clientName)}')">📊 КИЗ (Excel)</button>` : ''}
+          ${!isDelivered && g.supplyId && g.orders.some(o=>o.requiresKiz || o.kizStatus) ? `<button class="btn btn-ghost" style="padding:6px 12px" ${fbsKizRechecks.has(g.supplyId)?'disabled':''} onclick="recheckFbsSupplyKiz('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId)}',this)">${fbsKizRechecks.has(g.supplyId)?'Сверяем КИЗ…':'Сверить КИЗ с WB'}</button>` : ''}
           ${!isDelivered ? `<button class="btn btn-accent" style="padding:6px 12px" onclick="event.stopPropagation();closeFbsSupply('${escapeHtml(g.orders[0].clientId)}','${escapeHtml(g.supplyId||'')}')">📦 Отгрузка поставки</button>` : ''}
           <span style="font-size:18px;color:var(--ink-faint);cursor:pointer" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">${isExpanded?'▾':'▸'}</span>
         </div>
@@ -1915,10 +1946,10 @@ function watchPendingKiz(order){
         if(data && data.kiz_status && data.kiz_status !== order.kizStatus){
           order.kizStatus = data.kiz_status;
           order.kizDecision = data.kiz_decision || null;
-          if(data.kiz_code) order.kizCode = data.kiz_code;
+          order.kizCode = data.kiz_code || null;
           const twin = fbsOrders.find(o=>o.orderId===order.orderId);
           const alreadyNotified = twin && twin!==order && twin.kizStatus===order.kizStatus;
-          if(twin && twin!==order){ twin.kizStatus = order.kizStatus; twin.kizDecision = order.kizDecision; if(order.kizCode) twin.kizCode = order.kizCode; }
+          if(twin && twin!==order){ twin.kizStatus = order.kizStatus; twin.kizDecision = order.kizDecision; twin.kizCode = order.kizCode; }
           // статус рисуем только если на экране сейчас именно этот заказ (иначе статус прошлого заказа попадал на экран следующего)
           const statusDiv = document.getElementById('wizardKizStatus');
           if(statusDiv && assemblyModeQueue[assemblyModeIndex] === order) statusDiv.innerHTML = renderKizStatusLabel(order);
@@ -2193,7 +2224,7 @@ async function hideOrdersFromOtherWarehouse(clientId){
     if(error){ console.error(error); toast('Не удалось удалить часть заказов в базе'); }
   });
 }
-function kizIsMissing(o){ return !!o.requiresKiz && (!o.kizCode || ['verify_failed','rejected'].includes(o.kizStatus)); }
+function kizIsMissing(o){ return !!o.requiresKiz && (!o.kizCode || ['missing','verify_failed','rejected'].includes(o.kizStatus)); }
 function renderKizStatusLabel(o){
   if(o.kizStatus==='missing') return ' · <span style="color:var(--warn);font-weight:700">⚠ КИЗ больше не привязан в WB</span>';
   if(!o.requiresKiz && !o.kizCode) return '';

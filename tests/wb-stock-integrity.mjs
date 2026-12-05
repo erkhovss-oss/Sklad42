@@ -388,7 +388,9 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     const cancellationUpdates=[];
     let metaRows=[{orderId:1,meta:{sgtin:{status:'filled'}}}];
     const pendingRows=[12,13,14,15,16].map(id=>({order_id:id,kiz_code:'synthetic',
-      kiz_status:id>=15?'attached':'pending',kiz_updated_at:null}));
+      kiz_status:id>=15?'attached':'pending',kiz_updated_at:null,supplier_status:'confirm'}));
+    const supplyKizRows=[];
+    const metaRequests=[];
     const verdictUpdates=[];
     const stockHealthWrites=[];
     let orderHandler;
@@ -406,6 +408,9 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
           is:(field,value)=>{filters[field]=value;return query;},
           or:(filter)=>{statusFilter=filter;return query;},
           range:async(from,to)=>{
+            if(filters.wb_supply_id) return {data:supplyKizRows.filter(row=>
+              row.client_id===filters.client_id && row.wb_supply_id===filters.wb_supply_id &&
+              row.supplier_status===filters.supplier_status).slice(from,to+1)};
             const match=statusFilter.match(/^supplier_status\.not\.in\.\(cancel,complete\),and\(supplier_status\.eq\.complete,order_created_at\.gte\.([^,]+),or\(wb_status\.is\.null,wb_status\.not\.in\.\(([^)]+)\)\)\)$/);
             assert.ok(match,statusFilter);
             const [,cutoff,terminal]=match;
@@ -464,7 +469,12 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
           sentKiz=JSON.parse(init.body).sgtins[0];
           return new Response(null,{status:204});
         }
-        if(url.endsWith('/orders/meta')) return Response.json({orders:metaRows});
+        if(url.endsWith('/orders/meta')){
+          const ids=JSON.parse(init.body).orders;
+          metaRequests.push(ids);
+          assert.ok(ids.length<=100);
+          return Response.json({orders:metaRows.filter(row=>ids.includes(row.id??row.orderId))});
+        }
         const parsedUrl = new URL(url);
         if(parsedUrl.pathname==='/api/v3/orders'){
           const params=parsedUrl.searchParams;
@@ -616,7 +626,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(sentKiz,scanned);
     currentKiz=scanned;
     metaRows=[{id:1,metaDetails:[{key:'sgtin',value:JSON.stringify([scanned]),decision:'sgtinIntroduced'}]}];
-    const replacement=scanned+'NEW';
+    const replacement=scanned.replace('SYNTHETIC','DIFFERENT');
     const retry=await invoke(staff,{action:'attach_kiz',orderId:1,kizCode:replacement});
     assert.equal((await retry.json()).kizStatus,'pending');
     assert.equal(sentKiz,replacement);
@@ -632,10 +642,47 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     assert.equal(recheck.status,200);
     assert.equal((await recheck.json()).checked,5);
     assert.deepEqual(verdictUpdates.map(patch=>[patch.kiz_status,patch.kiz_decision]),[
-      ['attached','sgtinIntroduced'],['rejected','sgtinNoGS'],['pending',null],['missing',null],['missing',null],
+      ['attached','sgtinIntroduced'],['rejected','sgtinNoGS'],['pending',null],['missing',null],['attached','sgtinIntroduced'],
     ]);
     assert.equal(verdictUpdates[3].kiz_code,null);
-    assert.equal(verdictUpdates[4].kiz_code,null);
+    assert.equal(verdictUpdates[4].kiz_code,'other-synthetic');
+
+    const supplyId='WB-GI-100';
+    const serialized='010460700952000121SYNTHETIC1234';
+    const full=serialized+'\u001d91AAAA\u001d92BBBB';
+    const tracked=[
+      {id:100,kiz_status:'attached',kiz_code:full,value:JSON.stringify([serialized]),decision:'sgtinIntroduced'},
+      {id:101,kiz_status:'missing',kiz_code:null,value:['recovered'],decision:'sgtinIntroduced'},
+      {id:102,kiz_status:'attached',kiz_code:'keep',value:[],decision:'sgtinIntroduced'},
+      {id:103,kiz_status:'attached',kiz_code:'keep',value:[],decision:'required',legacy:['keep']},
+      {id:104,kiz_status:'pending',kiz_code:'latest-scan',value:['previous-scan'],decision:'sgtinIntroduced'},
+      {id:105,kiz_status:'attached',kiz_code:'removed',value:'[]',decision:'required'},
+      {id:106,kiz_status:'missing',kiz_code:null,value:['failed'],decision:'sgtinNoGS'},
+      {id:107,kiz_status:'attached',kiz_code:'keep',value:'[bad json',decision:'required',legacy:[]},
+      {id:108,kiz_status:'attached',kiz_code:'keep',value:['first','second'],decision:'sgtinIntroduced'},
+      {id:109,kiz_status:'pending',kiz_code:full,value:[full.replace('BBBB','CCCC')],decision:'sgtinIntroduced'},
+      {id:110,kiz_status:'pending',kiz_code:'retry-needed',value:[],decision:'sgtinNoGS'},
+      {id:111,kiz_status:'pending',kiz_code:'new-scan',value:[],decision:'sgtinNoGS',updated:new Date().toISOString()},
+    ];
+    for(let id=112;id<=200;id++) tracked.push({id,kiz_status:null,kiz_code:null});
+    for(const row of tracked) supplyKizRows.push({client_id:'c',wb_supply_id:supplyId,
+      order_id:row.id,supplier_status:'confirm',kiz_status:row.kiz_status,kiz_code:row.kiz_code,kiz_updated_at:row.updated??null});
+    supplyKizRows.push({...supplyKizRows[0],client_id:'another',order_id:201});
+    supplyKizRows.push({...supplyKizRows[0],supplier_status:'cancel',order_id:202});
+    metaRows=tracked.map(row=>({id:row.id,metaDetails:[{key:'sgtin',value:row.value,decision:row.decision}],
+      ...(row.legacy ? {meta:{sgtin:{value:row.legacy}}} : {})}));
+    verdictUpdates.length=0;
+    metaRequests.length=0;
+    assert.equal((await invoke(h,{action:'recheck_pending_kiz',wbSupplyId:supplyId})).status,403);
+    const supplyCheck=await invoke(staff,{action:'recheck_pending_kiz',wbSupplyId:supplyId});
+    assert.equal(supplyCheck.status,200);
+    assert.deepEqual(metaRequests.map(ids=>ids.length),[100,1]);
+    assert.deepEqual(metaRequests.flat(),tracked.map(row=>row.id));
+    assert.deepEqual(verdictUpdates.map(patch=>[patch.kiz_status,patch.kiz_code]),[
+      ['attached',full],['attached','recovered'],['missing',null],['rejected','failed'],['rejected','retry-needed'],
+    ]);
+    assert.deepEqual(await supplyCheck.json(),{ok:true,checked:5});
+    assert.equal(sentKiz,replacement);
     console.log('WB orders mock: cron auth, selected warehouses, duplicate import, changed stock push, mandatory KIZ');
     continue;
   }
