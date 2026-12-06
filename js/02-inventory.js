@@ -247,7 +247,10 @@ function renderInventory(){
                 }).join('')}
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <select class="search" id="kitAddComponentSelect-${escapeHtml(key)}" style="flex:1;font-size:12px">
+                <input class="search" type="search" aria-label="Поиск компонента" placeholder="Артикул или название" autocomplete="off" style="flex:1 1 180px;font-size:12px"
+                  oninput="filterKitComponentOptions('${escapeHtml(key)}', this.value)"
+                  onkeydown="if(event.key==='Enter' && !event.isComposing){event.preventDefault();addKitComponentFromSelect('${escapeHtml(key)}','${escapeHtml(i.client||'')}','${escapeHtml(i.warehouseId||'MAIN')}');}">
+                <select class="search" id="kitAddComponentSelect-${escapeHtml(key)}" aria-label="Компонент комплекта" style="flex:2 1 250px;min-width:0;font-size:12px">
                   <option value="">— добавить составляющую —</option>
                   ${inventory.filter(x=>x.client===i.client && (x.warehouseId||'MAIN')===(i.warehouseId||'MAIN') && !(x.sku===i.sku && (x.size||'')===(i.size||'')) && !x.isKit).map(x=>`<option value="${escapeHtml(x.sku+'~~'+(x.size||''))}">${escapeHtml(kitComponentLabel(x.sku, x.name, x.size))}</option>`).join('')}
                 </select>
