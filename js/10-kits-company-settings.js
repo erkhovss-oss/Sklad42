@@ -52,6 +52,10 @@ function draftKitComponentRows(){
     qtyNeeded: Math.max(0.01, parseFloat(row.querySelector('.kit-comp-qty').value) || 1)
   }));
 }
+function kitComponentLabel(sku, name, size){
+  const product = name && name!==sku ? `${sku} — ${name}` : sku;
+  return size ? `${product} (${size})` : product;
+}
 function addKitComponentRow(key, sku, size, name){
   const list = document.getElementById('kitComponentsList-'+key);
   if(!list) return;
@@ -62,7 +66,7 @@ function addKitComponentRow(key, sku, size, name){
   row.dataset.size = size || '';
   row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:4px';
   row.innerHTML = `
-    <span style="flex:1;font-size:12px">${escapeHtml(name)}${size?` (${size})`:''}</span>
+    <span style="flex:1;font-size:12px">${escapeHtml(kitComponentLabel(sku, name, size))}</span>
     <input class="search mono kit-comp-qty" type="number" min="0.01" step="0.01" value="1" style="width:70px">
     <span style="font-size:11px;color:var(--ink-faint)">шт/набор</span>
     <button class="btn btn-ghost" style="padding:2px 8px" onclick="this.parentElement.remove()">✕</button>
