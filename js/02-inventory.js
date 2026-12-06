@@ -239,7 +239,7 @@ function renderInventory(){
                 ${getKitComponents(i).map(c=>{
                   const compItem = findInventoryItem(c.componentSku, i.client, c.componentSize, i.warehouseId);
                   return `<div class="kit-component-row" data-sku="${escapeHtml(c.componentSku)}" data-size="${escapeHtml(c.componentSize||'')}" style="display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap">
-                    <span style="flex:1;font-size:12px">${escapeHtml(compItem?compItem.name:c.componentSku)}${c.componentSize?` (${c.componentSize})`:''}</span>
+                    <span style="flex:1;font-size:12px">${escapeHtml(kitComponentLabel(c.componentSku, compItem?.name, c.componentSize))}</span>
                     <input class="search mono kit-comp-qty" type="number" min="0.01" step="0.01" value="${c.qtyNeeded}" style="width:70px">
                     <span style="font-size:11px;color:var(--ink-faint)">шт/набор</span>
                     <button class="btn btn-ghost" style="padding:2px 8px" onclick="this.parentElement.remove()">✕</button>
@@ -247,9 +247,12 @@ function renderInventory(){
                 }).join('')}
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <select class="search" id="kitAddComponentSelect-${escapeHtml(key)}" style="flex:1;font-size:12px">
+                <input class="search" type="search" aria-label="Поиск компонента" placeholder="Артикул или название" autocomplete="off" style="flex:1 1 180px;font-size:12px"
+                  oninput="filterKitComponentOptions('${escapeHtml(key)}', this.value)"
+                  onkeydown="if(event.key==='Enter' && !event.isComposing){event.preventDefault();addKitComponentFromSelect('${escapeHtml(key)}','${escapeHtml(i.client||'')}','${escapeHtml(i.warehouseId||'MAIN')}');}">
+                <select class="search" id="kitAddComponentSelect-${escapeHtml(key)}" aria-label="Компонент комплекта" style="flex:2 1 250px;min-width:0;font-size:12px">
                   <option value="">— добавить составляющую —</option>
-                  ${inventory.filter(x=>x.client===i.client && (x.warehouseId||'MAIN')===(i.warehouseId||'MAIN') && !(x.sku===i.sku && (x.size||'')===(i.size||'')) && !x.isKit).map(x=>`<option value="${escapeHtml(x.sku+'~~'+(x.size||''))}">${escapeHtml(x.name)}${x.size?` (${x.size})`:''}</option>`).join('')}
+                  ${inventory.filter(x=>x.client===i.client && (x.warehouseId||'MAIN')===(i.warehouseId||'MAIN') && !(x.sku===i.sku && (x.size||'')===(i.size||'')) && !x.isKit).map(x=>`<option value="${escapeHtml(x.sku+'~~'+(x.size||''))}">${escapeHtml(kitComponentLabel(x.sku, x.name, x.size))}</option>`).join('')}
                 </select>
                 <button class="btn btn-ghost" onclick="addKitComponentFromSelect('${escapeHtml(key)}','${escapeHtml(i.client||'')}','${escapeHtml(i.warehouseId||'MAIN')}')">+ Добавить</button>
               </div>
