@@ -689,7 +689,8 @@ function scheduleWbAutoSync(clientName){
   if(wbAutoSyncTimers[client.id]) clearTimeout(wbAutoSyncTimers[client.id]);
   wbAutoSyncTimers[client.id] = setTimeout(()=>{
     delete wbAutoSyncTimers[client.id];
-    pushStocksToWbSilent(client.id);
+    const current = clients.find(c=>c.id===client.id);
+    if(current?.wbConnected && current.wbWarehouseId && current.wbAutoSync) pushStocksToWbSilent(client.id);
   }, 3000);
 }
 async function pushStocksToWbSilent(clientId){
