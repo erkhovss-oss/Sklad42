@@ -81,7 +81,7 @@ Deno.serve(async(req)=>{
    const {data:allowed}=await au.rpc("has_permission",{permission_name:"fbs"});
    if(allowed!==true) return json({error:"Нет доступа к FBS"},403);
   }
-  const {data:client,error:ce}=await sb.from("clients").select("id,name,wb_key,wb_warehouse_id,wb_warehouse_ids").eq("id",clientId).maybeSingle();
+  const {data:client,error:ce}=await sb.from("clients").select("id,name,wb_key,wb_warehouse_id,wb_warehouse_ids,wb_auto_sync,wb_connected").eq("id",clientId).maybeSingle();
   if(ce||!client) return json({error:"Клиент не найден"},404);
   const wbKey=sellerToken(client.wb_key);
   if(!wbKey) return json({error:"У клиента не сохранён API-ключ Wildberries"},400);
@@ -118,6 +118,8 @@ Deno.serve(async(req)=>{
   const configuredWarehouseIds=(Array.isArray(client.wb_warehouse_ids)?client.wb_warehouse_ids:[]).map((x:any)=>String(x)).filter(Boolean);
   if(!configuredWarehouseIds.length && client.wb_warehouse_id) configuredWarehouseIds.push(String(client.wb_warehouse_id));
   const allowedWarehouseIds=new Set(configuredWarehouseIds);
+  const stockAutoSync=client.wb_auto_sync===true && client.wb_connected===true && allowedWarehouseIds.size>0;
+  const stockSnapshot=()=>stockAutoSync ? sb.rpc("get_available_stock",{p_client_name:client.name}) : null;
   let skippedWrongWarehouse=0;
   const upsertOrders=async(orders:any[])=>{
    if(!orders.length)return 0;
@@ -201,13 +203,15 @@ Deno.serve(async(req)=>{
    if(error)throw new Error("Поставка создана в WB, но не записана в базе: "+error.message);
    return {id:String(made.id),alreadyAttached:false};
   };
-  const pushChangedStock=async(before:any)=>{
-    const after=await sb.rpc("get_available_stock",{p_client_name:client.name});
+  const pushChangedStock=async(before:any, reportChanges?:(barcodes:string[]|undefined)=>void)=>{
+    if(!stockAutoSync) return null;
+    const after=await stockSnapshot();
     let changedBarcodes:string[]|undefined;
-    if(before&&!before.error&&!after.error){
+    if(before&&!before.error&&after&&!after.error){
       const prev=new Map((before.data||[]).map((r:any)=>[String(r.barcode),Number(r.wb_available)]));
       changedBarcodes=(after.data||[]).filter((r:any)=>prev.get(String(r.barcode))!==Number(r.wb_available)).map((r:any)=>String(r.barcode));
     }
+    reportChanges?.(changedBarcodes);
     if(changedBarcodes?.length===0)return null;
     try{
       const r=await fetch(url+"/functions/v1/wb-sync-stocks-ts",{method:"POST",headers:{Authorization:"Bearer "+service,apikey:service,"Content-Type":"application/json"},body:JSON.stringify({clientId,action:"push_stocks",changedBarcodes})});
@@ -222,7 +226,7 @@ Deno.serve(async(req)=>{
    if(!status || typeof status.supplierStatus!=="string" || typeof status.wbStatus!=="string") return null;
    const patch={supplier_status:status.supplierStatus,wb_status:status.wbStatus};
    if(!isCanceled(patch)) return null;
-   const before=current.supplier_status==="new" ? await sb.rpc("get_available_stock",{p_client_name:client.name}) : null;
+   const before=current.supplier_status==="new" ? await stockSnapshot() : null;
    await updateOrder(id,patch);
    if(before) await pushChangedStock(before);
    return canceledOrder(patch);
@@ -234,20 +238,12 @@ Deno.serve(async(req)=>{
     return await reconcileCancellation(id) ?? json({ok:true});
    }
    case "fetch_new":{
+    if(!allowedWarehouseIds.size) return json({ok:true,fetched:0,skippedWrongWarehouse:0,allowedWarehouseIds:[]});
     const d=await wb("/api/v3/orders/new");const arr=d.orders||[];
-    const before=arr.length?await sb.rpc("get_available_stock",{p_client_name:client.name}):null;
+    const before=arr.length?await stockSnapshot():null;
     const n=await upsertOrders(arr);
     let changedBarcodes:string[]|undefined;
-    if(n>0&&before&&!before.error){
-      const after=await sb.rpc("get_available_stock",{p_client_name:client.name});
-      if(!after.error){
-        const prev=new Map((before.data||[]).map((r:any)=>[String(r.barcode),Number(r.wb_available)]));
-        changedBarcodes=(after.data||[]).filter((r:any)=>prev.get(String(r.barcode))!==Number(r.wb_available)).map((r:any)=>String(r.barcode));
-      }
-    }
-    let stockSyncError:null|string=null;
-    if(n>0&&(changedBarcodes===undefined||changedBarcodes.length>0)){try{const r=await fetch(url+"/functions/v1/wb-sync-stocks-ts",{method:"POST",headers:{Authorization:"Bearer "+service,apikey:service,"Content-Type":"application/json"},body:JSON.stringify({clientId,action:"push_stocks",changedBarcodes})});const result=await r.json();if(!r.ok||result.ok===false||result.error)throw new Error(String(result.error||r.status));}catch(e){stockSyncError=String(e).slice(0,500);}}
-
+    const stockSyncError=n>0?await pushChangedStock(before, barcodes=>{changedBarcodes=barcodes;}):null;
     return json({ok:true,fetched:n,changedBarcodes,stockSyncError,skippedWrongWarehouse,allowedWarehouseIds:configuredWarehouseIds});
    }
    case "sync_order_statuses":{
@@ -278,7 +274,7 @@ Deno.serve(async(req)=>{
      const releasesReservation=(id:number, status:{supplierStatus:string;wbStatus:string})=>
       batch.get(id)?.supplier_status==="new" && (status.supplierStatus==="cancel" || canceledWbStatuses.includes(status.wbStatus));
      const before=[...statuses].some(([id,status])=>releasesReservation(id,status))
-      ? await sb.rpc("get_available_stock",{p_client_name:client.name}) : null;
+      ? await stockSnapshot() : null;
      let released=false;
      try{
       for(const [id,status] of statuses){
@@ -320,7 +316,7 @@ Deno.serve(async(req)=>{
     }
     if(tracked.client_id!==clientId) return json({error:"Заказ принадлежит другому клиенту"},409);
     if(b.qty!==1) return json({error:"Для заказа WB требуется количество 1"},409);
-    const before=await sb.rpc("get_available_stock",{p_client_name:client.name});
+    const before=await stockSnapshot();
     const {data,error}=await sb.rpc("wb_fbs_restore",{p_order_id:id,p_client_id:clientId,p_sku:b.sku,p_size:String(b.size??""),p_warehouse:warehouse,p_resolution:b.resolution,p_reason:String(b.reason??""),p_employee_id:emp.id,p_employee_name:emp.name});
     if(error) return json({error:error.message},409);
     const stockSyncError=data?.applied&&b.resolution==="restock"?await pushChangedStock(before):null;
@@ -447,7 +443,7 @@ Deno.serve(async(req)=>{
     }
     const shouldRestore=old.supplier_status==="confirm" && !old.out_of_stock && op?.state==="deducted" && op?.product;
     const before=old.supplier_status==="new" || shouldRestore
-      ? await sb.rpc("get_available_stock",{p_client_name:client.name}):null;
+      ? await stockSnapshot():null;
     if(old.supplier_status!=="cancel"){
      await wb("/api/v3/orders/"+id+"/cancel","PATCH");
      await updateOrder(id,{supplier_status:"cancel"});

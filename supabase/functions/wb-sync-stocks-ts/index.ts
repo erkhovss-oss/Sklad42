@@ -81,6 +81,17 @@ function barcodeSizeIds(cards: any[]): Record<string, number> {
   return Object.fromEntries(byBarcode);
 }
 
+function warehouseSettings(client: any) {
+  const ids = Array.isArray(client.wb_warehouse_ids) && client.wb_warehouse_ids.length
+    ? client.wb_warehouse_ids : [client.wb_warehouse_id];
+  const warehouseIds = [...new Set<string>(ids.filter(Boolean).map(String))];
+  return {
+    warehouseIds,
+    primaryWarehouseId: String(client.wb_warehouse_id || warehouseIds[0] || ''),
+    lowStockThreshold: Math.max(0, Number(client.wb_stock_switch_threshold ?? 3)),
+  };
+}
+
 export default {
   async fetch(req: Request): Promise<Response> {
     if (req.method === 'OPTIONS') {
@@ -104,14 +115,16 @@ export default {
         cronToken ? cronHeader === cronToken :
         (await sb.rpc('check_wb_cron_token', { p_token: cronHeader })).data === true
       ));
-      const stockAction = !action || action === 'push_stocks';
+      const manual = action === 'push_stocks_manual';
+      const stockAction = !action || action === 'push_stocks' || manual;
+      if (manual && internal) return json({ error: 'Ручная отправка доступна сотруднику с правом «Клиенты»' }, 403);
       if (!stockAction || !internal) {
         if (!token) return json({ error: 'Требуется авторизация' }, 401);
         const user = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
           global: { headers: { Authorization: 'Bearer ' + token } },
         });
         const { data: canManageClients } = await user.rpc('has_permission', { permission_name: 'clients' });
-        const canSyncInventory = stockAction && canManageClients !== true
+        const canSyncInventory = stockAction && !manual && canManageClients !== true
           ? (await user.rpc('has_permission', { permission_name: 'inventory' })).data : false;
         if (canManageClients !== true && canSyncInventory !== true) return json({ error: 'Нет доступа к настройкам клиентов' }, 403);
       }
@@ -126,6 +139,9 @@ export default {
         .single();
 
       if (clientErr || !client) return json({ error: 'Клиент не найден' }, 404);
+      if (stockAction && !manual && (client.wb_auto_sync !== true || client.wb_connected !== true)) {
+        return json({ ok: true, sent: 0, skippedReason: 'auto_sync_disabled' });
+      }
       const wbKey = sellerToken(client.wb_key);
       if (!wbKey) return json({ error: 'У клиента не сохранён API-ключ Wildberries' }, 400);
 
@@ -145,17 +161,11 @@ export default {
       }
 
       // ---------- отправка остатков (действие по умолчанию) ----------
-      const warehouseIds: string[] = Array.from(new Set(
-        (Array.isArray(client.wb_warehouse_ids) && client.wb_warehouse_ids.length
-          ? client.wb_warehouse_ids : [client.wb_warehouse_id])
-          .filter((id: any) => id != null && String(id).trim() !== '')
-          .map((id: any) => String(id))
-      ));
-      const primaryWarehouseId = String(client.wb_warehouse_id || warehouseIds[0] || '');
+      const settings = warehouseSettings(client);
+      const { warehouseIds, primaryWarehouseId, lowStockThreshold } = settings;
       if (!warehouseIds.length || !primaryWarehouseId || !warehouseIds.includes(primaryWarehouseId)) {
         return json({ error: 'Выберите основной склад WB и хотя бы один склад для FBS' }, 400);
       }
-      const lowStockThreshold = Math.max(0, Number(client.wb_stock_switch_threshold ?? 3));
 
       const lease = crypto.randomUUID();
       const { data: claimed, error: leaseError } = await sb.rpc('claim_wb_stock_sync', {
@@ -275,6 +285,17 @@ export default {
             let errText = '';
             for (let attempt = 0; attempt < 3; attempt++) {
               if (!batch.length) break;
+              const { data: latest, error: settingsError } = await sb.from('clients')
+                .select('wb_connected,wb_auto_sync,wb_warehouse_id,wb_warehouse_ids,wb_stock_switch_threshold')
+                .eq('id', clientId).single();
+              if (settingsError || !latest) throw new Error('Не удалось проверить актуальные настройки складов WB');
+              const sent = results.reduce((sum, row) => sum + row.sent, 0);
+              if (!manual && latest.wb_auto_sync !== true) {
+                return json({ ok: true, sent, skippedReason: 'auto_sync_disabled' });
+              }
+              if (latest.wb_connected !== true || JSON.stringify(warehouseSettings(latest)) !== JSON.stringify(settings)) {
+                return json({ error: 'Настройки складов WB изменились. Обновите страницу и повторите отправку', sent }, 409);
+              }
               resp = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
                 method: 'PUT',
                 signal: AbortSignal.timeout(6000),

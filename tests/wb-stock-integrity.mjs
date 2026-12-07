@@ -378,6 +378,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
       {order_id:34,supplier_status:'new',wb_status:'waiting',order_created_at:new Date().toISOString()},
     ];
     let upstream=0, pushes=0, deductions=0, sentKiz;
+    let orderAutoSync=true, orderWarehouses=['1','2'];
     let supplierStatus="new", wbStatus=null, wbRequiresKiz=true, currentKiz=null;
     let remoteStatus, deductError, patchStatus=409, attachedOrderIds=[];
     let assignedSupply='test-supply', candidateSupplies=[], chosenWarehouse='2';
@@ -431,7 +432,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
             : table==='wb_fbs_stock_operations' ? {state:'deducted',items:[{warehouse:'MAIN'}]}
             : table==='inventory' ? {requires_kiz:true}
             : table==='wb_order_rate_limits' ? {retry_at:retryAt}
-            : {id:'c',name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:['1','2']}}),
+            : {id:'c',name:'C',wb_key:'synthetic',wb_warehouse_id:orderWarehouses[0]??null,wb_warehouse_ids:orderWarehouses,wb_auto_sync:orderAutoSync,wb_connected:true}}),
           single:async()=>({data:table==='employees'
             ? {id:'staff',name:'Tester',role_id:'test',warehouse_id:'MAIN'}
             : {permissions:{fbs:true}}}),
@@ -683,11 +684,27 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     ]);
     assert.deepEqual(await supplyCheck.json(),{ok:true,checked:5});
     assert.equal(sentKiz,replacement);
+    const previousPushes=pushes;
+    orderAutoSync=false;
+    orders.delete(2);
+    const optedOut=await (await invoke(h)).json();
+    assert.equal(optedOut.fetched,1);
+    assert.equal(orders.has(2),true);
+    supplierStatus='new'; wbStatus=null; orderReserved=true;
+    remoteStatus={id:1,supplierStatus:'new',wbStatus:'declined_by_client'};
+    assert.equal((await invoke(staff,{action:'check_order_cancellation',orderId:1})).status,409);
+    assert.equal(cancellationUpdates.at(-1).wb_status,'declined_by_client');
+    assert.equal(pushes,previousPushes);
+    orderWarehouses=[];
+    const previousReads=upstream;
+    assert.equal((await (await invoke(h)).json()).fetched,0);
+    assert.equal(upstream,previousReads);
     console.log('WB orders mock: cron auth, selected warehouses, duplicate import, changed stock push, mandatory KIZ');
     continue;
   }
   let calls=[], current={}, desired=99;
-  let warehouseIds=['1','2'];
+  let warehouseIds=['1','2'], primaryWarehouseId='1', stockAutoSync=true, mayManageClients=true;
+  let afterStockRead;
   const failingReads=new Set();
   const failingWrites=new Set();
   const stockHealth={};
@@ -695,15 +712,20 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   let leased=false;
   const dbMock={from:(table)=>({select:()=>({eq:()=>({
     maybeSingle:async()=>({data:{size_ids:{'10':123},updated_at:new Date().toISOString()}}),
-    single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:'1',wb_warehouse_ids:warehouseIds,...stockHealth}})})}),
+    single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:primaryWarehouseId,wb_warehouse_ids:warehouseIds,
+      wb_connected:true,wb_auto_sync:stockAutoSync,...stockHealth}})})}),
     update:patch=>({eq:async()=>{Object.assign(stockHealth,patch);return {};}}),delete:()=>({eq:()=>({eq:async()=>{leased=false;}})})}),
-    rpc:async(name)=>{if(name==='claim_wb_stock_sync'){if(leased)return {data:false};leased=true;return {data:true};}
+    rpc:async(name,args)=>{if(name==='claim_wb_stock_sync'){if(leased)return {data:false};leased=true;return {data:true};}
+     if(name==='has_permission')return {data:args.permission_name==='inventory'||mayManageClients};
      return {data:[{barcode:'10',wb_available:desired}]};}};
 
   const sandbox={exports:{},require:()=>({createClient:()=>dbMock}),Deno:{env:{get:k=>({SUPABASE_URL:'https://invalid.example',SUPABASE_SERVICE_ROLE_KEY:'test-token',WMS_WB_CRON_TOKEN:'cron-test',WMS_WB_TEST_TOKEN:'sandbox-only'})[k]}},Response,Request,URL,crypto,AbortSignal,console:{warn:(_message,event)=>stockWarnings.push(event)},fetch:async(url,opts)=>{
     assert.equal(new URL(url).hostname,'marketplace-api-sandbox.wildberries.ru');
     const warehouse=url.split('/').at(-1); const body=JSON.parse(opts.body);
     if(opts.method==='POST'){
+      const callback=afterStockRead;
+      afterStockRead=undefined;
+      callback?.();
       if(failingReads.has(warehouse)) return Response.json({
         code:'NotFound', detail:'warehouse read failed sandbox-only', requestId:'wb-request-404'
       }, {status:404});
@@ -758,6 +780,27 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   calls=[]; desired=4;
   assert.equal((await invoke()).status,200);
   assert.deepEqual(calls,[['1',4],['2',4],['3',4]]);
+  calls=[]; desired=5; stockAutoSync=false;
+  for(const headers of [{Authorization:'Bearer test-token'},{'x-wms-cron-token':'cron-test'},{Authorization:'Bearer staff-test'}]){
+    assert.equal((await (await invoke(headers)).json()).skippedReason,'auto_sync_disabled');
+  }
+  assert.deepEqual(calls,[]);
+  const manual={action:'push_stocks_manual'};
+  assert.equal((await invoke(undefined,manual)).status,403);
+  const manager={Authorization:'Bearer staff-test'};
+  mayManageClients=false;
+  assert.equal((await invoke(manager,manual)).status,403);
+  mayManageClients=true;
+  assert.equal((await invoke(manager,manual)).status,200);
+  assert.deepEqual(calls,[['1',5],['2',5],['3',5]]);
+  calls=[]; desired=6; stockAutoSync=true;
+  afterStockRead=()=>{stockAutoSync=false;};
+  assert.equal((await (await invoke()).json()).skippedReason,'auto_sync_disabled');
+  assert.deepEqual(calls,[]);
+  afterStockRead=()=>{warehouseIds=[];primaryWarehouseId=null;};
+  assert.equal((await invoke(manager,manual)).status,409);
+  assert.deepEqual(calls,[]);
+  assert.equal((await invoke(manager,manual)).status,400);
   console.log('WB mock: synchronized balances, low-stock cutoff, failed warehouse isolation, retry, durable status and authentication');
 }
 await db.close();

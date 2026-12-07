@@ -222,21 +222,71 @@ function renderSavedWbWarehouses(client){
   return `<div id="wbSavedWarehouses-${client.id}" style="margin-bottom:12px">
     <div style="font-size:12px;font-weight:700;margin-bottom:5px">Выбранные склады WB</div>
     ${ids.length ? `<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6">
-      ${[...ids.filter(id=>id===main),...ids.filter(id=>id!==main)].map(id=>`<li>${label(id)} · ${id===main?'Основной':'Дополнительный'}</li>`).join('')}
+      ${[...ids.filter(id=>id===main),...ids.filter(id=>id!==main)].map(id=>`<li style="margin-bottom:5px">
+        ${label(id)} · ${id===main?'Основной':'Дополнительный'}
+        <button class="btn btn-ghost" style="padding:5px 9px;margin-left:4px" aria-label="Убрать склад ${escapeHtml(id)}" data-warehouse-id="${escapeHtml(id)}" onclick="removeWbWarehouse('${client.id}',this.dataset.warehouseId)">Убрать</button>
+      </li>`).join('')}
     </ul>` : '<div style="font-size:12px;color:var(--ink-soft)">Склады не выбраны</div>'}
   </div>`;
 }
 
+const wbSettingsSaving = new Set();
+async function saveWbClientSettings(client, patch){
+  if(wbSettingsSaving.has(client.id)) return false;
+  wbSettingsSaving.add(client.id);
+  try{
+    const {error}=await sb.from('clients').update(patch).eq('id',client.id);
+    if(error) throw error;
+    return true;
+  }catch(error){
+    console.error(error);
+    toast('Не удалось сохранить настройки WB');
+    return false;
+  }finally{
+    wbSettingsSaving.delete(client.id);
+  }
+}
 async function saveWbWarehouseId(clientId){
-  const c=clients.find(x=>x.id===clientId); const val=document.getElementById('wbWarehouseId-'+clientId).value.trim();
-  const picker=document.getElementById('wbWarehouseMultiPicker-'+clientId); const selected=picker?Array.from(picker.selectedOptions).map(o=>String(o.value)):savedWbWarehouseIds(c);
-  const ids=Array.from(new Set([...(selected||[]),...(val?[val]:[])]));
-  if(!val){toast('Выберите основной склад WB');return;} if(!ids.includes(val)){toast('Основной склад должен входить в список выбранных');return;}
-  const threshold=Math.max(0,Math.floor(Number((document.getElementById('wbStockThreshold-'+clientId)||{}).value??c.wbStockSwitchThreshold??3)));
-  const {error}=await sb.from('clients').update({wb_warehouse_id:val,wb_warehouse_ids:ids,wb_stock_switch_threshold:threshold,wb_auto_sync:false}).eq('id',clientId);
-  if(error){console.error(error);toast('Не удалось сохранить настройки складов WB');return;}
-  c.wbWarehouseId=val;c.wbWarehouseIds=ids;c.wbStockSwitchThreshold=threshold;c.wbAutoSync=false;
-  toast('Склады WB и порог переключения сохранены. Автосинхронизация выключена — включите её, когда будете готовы');renderClients();
+  const client = clients.find(c=>c.id===clientId);
+  if(!client) return;
+  const primary = document.getElementById('wbWarehouseId-'+clientId).value.trim();
+  const picker = document.getElementById('wbWarehouseMultiPicker-'+clientId);
+  const selected = picker ? Array.from(picker.querySelectorAll('input:checked'), input=>input.value) : savedWbWarehouseIds(client);
+  const ids = [...new Set(primary ? [...selected, primary] : selected)];
+  if(primary && !/^\d+$/.test(primary)){ toast('Введите ID основного склада WB цифрами'); return; }
+  if(!primary && ids.length){ toast('Укажите ID основного склада WB'); return; }
+  const threshold = Math.max(0,Math.floor(Number(document.getElementById('wbStockThreshold-'+clientId).value)));
+  if(!Number.isSafeInteger(threshold)){ toast('Укажите корректный порог остатков'); return; }
+  await persistWbWarehouses(client, primary, ids, threshold);
+}
+async function removeWbWarehouse(clientId, warehouseId){
+  const client = clients.find(c=>c.id===clientId);
+  if(!client) return;
+  const saved = savedWbWarehouseIds(client);
+  if(!saved.includes(warehouseId)) return;
+  const ids = saved.filter(id=>id!==warehouseId);
+  let primary = String(client.wbWarehouseId||'');
+  if(primary===warehouseId && ids.length){
+    primary = document.getElementById('wbWarehouseId-'+clientId).value.trim();
+    if(!ids.includes(primary)){
+      toast('Укажите ID другого выбранного склада в поле «Основной склад WB» и снова нажмите «Убрать»');
+      return;
+    }
+  }
+  const effect = ids.length ? '' : ' WMS перестанет загружать новые FBS-заказы и отправлять остатки для этого клиента.';
+  if(!await customConfirm(`Убрать привязку склада WB ${warehouseId} в WMS?${effect} Склад и остатки в кабинете WB сохранятся.`,{okText:'Убрать склад'})) return;
+  await persistWbWarehouses(client, ids.length ? primary : '', ids, client.wbStockSwitchThreshold??3);
+}
+async function persistWbWarehouses(client, primary, ids, threshold){
+  if(!await saveWbClientSettings(client,{
+    wb_warehouse_id:primary||null, wb_warehouse_ids:ids, wb_stock_switch_threshold:threshold, wb_auto_sync:false
+  })) return;
+  client.wbWarehouseId=primary;
+  client.wbWarehouseIds=ids;
+  client.wbStockSwitchThreshold=threshold;
+  client.wbAutoSync=false;
+  toast(ids.length ? 'Склады WB сохранены. Автосинхронизация выключена' : 'Все склады WB убраны из настроек WMS');
+  renderClients();
 }
 function connectOzon(clientId){
   const client = clients.find(c=>c.id===clientId);
@@ -295,14 +345,14 @@ function useOzonWarehouseFromList(clientId){
   document.getElementById('ozonWarehouseId-'+clientId).value = select.value;
   saveOzonWarehouseId(clientId);
 }
-function toggleWbAutoSync(clientId){
+async function toggleWbAutoSync(clientId){
   const c = clients.find(x=>x.id===clientId);
-  c.wbAutoSync = !c.wbAutoSync;
+  if(!c?.wbWarehouseId) return;
+  const enabled = !c.wbAutoSync;
+  if(!await saveWbClientSettings(c,{wb_auto_sync:enabled})) return;
+  c.wbAutoSync = enabled;
   toast(c.wbAutoSync ? 'Автосинхронизация включена' : 'Автосинхронизация выключена');
   renderClients();
-  sb.from('clients').update({wb_auto_sync: c.wbAutoSync}).eq('id', clientId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить в базе'); }
-  });
 }
 async function setStockAllocationMode(clientId, mode){
   const c = clients.find(x=>x.id===clientId);
@@ -339,7 +389,6 @@ async function listWbWarehouses(clientId){
     toast('Не удалось вызвать серверную функцию — она ещё не развёрнута в Supabase?');
   }
 }
-function useWbWarehouseFromList(clientId){const select=document.getElementById('wbWarehousePicker-'+clientId);if(!select||!select.value)return;const primary=document.getElementById('wbWarehouseId-'+clientId);if(primary)primary.value=select.value;const multi=document.getElementById('wbWarehouseMultiPicker-'+clientId);if(multi&&!Array.from(multi.options).some(o=>o.selected)){const opt=Array.from(multi.options).find(o=>o.value===select.value);if(opt)opt.selected=true;}saveWbWarehouseId(clientId);}
 function withButtonLoading(btn, loadingText, fn){
   if(!btn) return fn();
   const original = btn.innerHTML;
@@ -358,7 +407,7 @@ async function pushStocksToWb(clientId){
     toast('Отправляем остатки на Wildberries…');
     const c = clients.find(x=>x.id===clientId);
     try{
-      const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks' } });
+      const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks_manual' } });
       if(error){
         const message = await extractFnErrorMessage(error);
         if(c && error.context?.status!==409){ c.wbLastSyncError = message; renderClients(); }
@@ -976,7 +1025,7 @@ function renderClientDetail(body){
       <h3 style="font-size:18px;margin-bottom:12px">Синхронизация остатков</h3>
       <p style="font-size:12px;color:var(--ink-soft);margin:0 0 14px 0">Это уже не демо — реально обращается к Wildberries через серверную функцию. Понадобится ID склада продавца (можно получить кнопкой ниже) и штрихкоды у товаров в «Остатках».</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-        <input class="search mono" id="wbWarehouseId-${c.id}" placeholder="ID основного склада WB" value="${c.wbWarehouseId||''}" style="width:220px">
+        <input class="search mono" id="wbWarehouseId-${c.id}" aria-label="Основной склад WB" inputmode="numeric" placeholder="ID основного склада WB" value="${escapeHtml(c.wbWarehouseId||'')}" style="width:220px">
         <input class="search mono" id="wbStockThreshold-${c.id}" type="number" min="0" step="1" value="${c.wbStockSwitchThreshold??3}" style="width:100px">
         <button class="btn btn-ghost" onclick="saveWbWarehouseId('${c.id}')">Сохранить склады и порог</button>
         <button class="btn btn-ghost" onclick="listWbWarehouses('${c.id}')">📋 Получить список складов</button>
@@ -986,9 +1035,9 @@ function renderClientDetail(body){
       ${(c.wbWarehousesList && c.wbWarehousesList.length) ? `
         <div style="margin-bottom:12px;padding:10px 12px;background:var(--bg);border-radius:8px">
           <div style="font-size:12px;font-weight:600;margin-bottom:6px">Выберите склады, на которых ваш фулфилмент принимает FBS-заказы (можно несколько):</div>
-          <select class="search" id="wbWarehouseMultiPicker-${c.id}" multiple size="${Math.min(6,Math.max(2,wbWarehouseOptions.size))}" style="width:100%;min-height:90px">
-            ${Array.from(wbWarehouseOptions, ([id,name])=>`<option value="${escapeHtml(id)}" ${selectedWbIds.includes(id)?'selected':''}>${escapeHtml(id)} — ${escapeHtml(name)}</option>`).join('')}
-          </select><div style="font-size:11px;color:var(--ink-faint);margin-top:5px">Для выбора нескольких складов используйте Ctrl (Windows) или ⌘ (Mac). Основной склад укажите в поле выше.</div>
+          <div id="wbWarehouseMultiPicker-${c.id}" style="max-height:220px;overflow:auto">
+            ${Array.from(wbWarehouseOptions, ([id,name])=>`<label style="display:flex;align-items:center;gap:8px;min-height:36px;font-size:13px;cursor:pointer"><input type="checkbox" value="${escapeHtml(id)}" ${selectedWbIds.includes(id)?'checked':''}> ${escapeHtml(id)} — ${escapeHtml(name)}</label>`).join('')}
+          </div><div style="font-size:11px;color:var(--ink-faint);margin-top:5px">Основной склад укажите в поле выше.</div>
         </div>
       ` : ''}
       ${c.wbWarehouseId ? `
@@ -998,8 +1047,8 @@ function renderClientDetail(body){
         </div>
       ` : `<p style="font-size:11px;color:var(--ink-faint);margin-bottom:12px">Укажите ID склада — тогда можно будет включить автосинхронизацию</p>`}
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-accent" onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
-        ${c.wbLastSyncError
+        <button class="btn btn-accent" ${c.wbWarehouseId?'':'disabled'} onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
+        ${!c.wbWarehouseId ? '' : c.wbLastSyncError
           ? `<span style="font-size:11px;color:var(--warn)">⚠ ${escapeHtml(c.wbLastSyncError)}</span>`
           : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на WB обновлены ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
       </div>
