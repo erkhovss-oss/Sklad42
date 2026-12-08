@@ -231,12 +231,15 @@ function renderSavedWbWarehouses(client){
 }
 
 const wbSettingsSaving = new Set();
-async function saveWbClientSettings(client, patch){
+async function saveWbClientSettings(client, action, settings){
   if(wbSettingsSaving.has(client.id)) return false;
   wbSettingsSaving.add(client.id);
   try{
-    const {error}=await sb.from('clients').update(patch).eq('id',client.id);
-    if(error) throw error;
+    const {data,error}=await sb.functions.invoke('wb-sync-stocks-ts', {body:{clientId:client.id,action,...settings}});
+    if(error || !data?.ok){
+      toast('WB: '+(error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройки'));
+      return false;
+    }
     return true;
   }catch(error){
     console.error(error);
@@ -278,14 +281,12 @@ async function removeWbWarehouse(clientId, warehouseId){
   await persistWbWarehouses(client, ids.length ? primary : '', ids, client.wbStockSwitchThreshold??3);
 }
 async function persistWbWarehouses(client, primary, ids, threshold){
-  if(!await saveWbClientSettings(client,{
-    wb_warehouse_id:primary||null, wb_warehouse_ids:ids, wb_stock_switch_threshold:threshold, wb_auto_sync:false
-  })) return;
+  if(!await saveWbClientSettings(client,'save_warehouses',{primary,ids,threshold})) return;
   client.wbWarehouseId=primary;
   client.wbWarehouseIds=ids;
   client.wbStockSwitchThreshold=threshold;
   client.wbAutoSync=false;
-  toast(ids.length ? 'Склады WB сохранены. Автосинхронизация выключена' : 'Все склады WB убраны из настроек WMS');
+  toast(ids.length ? 'Склады WB сохранены. Передача остатков выключена' : 'Все склады WB убраны из настроек WMS');
   renderClients();
 }
 function connectOzon(clientId){
@@ -345,14 +346,16 @@ function useOzonWarehouseFromList(clientId){
   document.getElementById('ozonWarehouseId-'+clientId).value = select.value;
   saveOzonWarehouseId(clientId);
 }
-async function toggleWbAutoSync(clientId){
+async function toggleWbStockTransfer(clientId, button){
   const c = clients.find(x=>x.id===clientId);
-  if(!c?.wbWarehouseId) return;
+  if(!c) return;
   const enabled = !c.wbAutoSync;
-  if(!await saveWbClientSettings(c,{wb_auto_sync:enabled})) return;
-  c.wbAutoSync = enabled;
-  toast(c.wbAutoSync ? 'Автосинхронизация включена' : 'Автосинхронизация выключена');
-  renderClients();
+  await withButtonLoading(button,'Сохраняем…',async ()=>{
+    if(!await saveWbClientSettings(c,'set_stock_transfer',{enabled})) return;
+    c.wbAutoSync = enabled;
+    toast(enabled ? 'Передача остатков на WB включена' : 'Передача остатков на WB выключена');
+    renderClients();
+  });
 }
 async function setStockAllocationMode(clientId, mode){
   const c = clients.find(x=>x.id===clientId);
@@ -402,10 +405,11 @@ function withButtonLoading(btn, loadingText, fn){
   });
 }
 async function pushStocksToWb(clientId){
+  const c = clients.find(x=>x.id===clientId);
+  if(!c?.wbConnected || !c.wbWarehouseId || c.wbAutoSync!==true) return;
   const btn = typeof event!=='undefined' && event ? event.target.closest('button') : null;
   await withButtonLoading(btn, '⏳ Отправляю…', async ()=>{
     toast('Отправляем остатки на Wildberries…');
-    const c = clients.find(x=>x.id===clientId);
     try{
       const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks_manual' } });
       if(error){
@@ -422,11 +426,31 @@ async function pushStocksToWb(clientId){
     }
   });
 }
+async function toggleOzonStockTransfer(clientId, button){
+  const c = clients.find(x=>x.id===clientId);
+  if(!c) return;
+  const enabled = !c.ozonAutoSync;
+  await withButtonLoading(button, 'Сохраняем…', async ()=>{
+    try{
+      const {data,error} = await sb.functions.invoke('ozon-orders-ts', {body:{clientId,action:'set_stock_transfer',enabled}});
+      if(error || !data?.ok){
+        toast('Ozon: ' + (error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройку'));
+        return;
+      }
+      c.ozonAutoSync = data.enabled===true;
+      renderClients();
+      toast(c.ozonAutoSync ? 'Передача остатков на Ozon включена' : 'Передача остатков на Ozon выключена');
+    }catch{
+      toast('Не удалось сохранить настройку передачи остатков Ozon');
+    }
+  });
+}
 async function pushStocksToOzon(clientId){
+  const c = clients.find(x=>x.id===clientId);
+  if(!c?.ozonConnected || c.ozonAutoSync!==true || !c.ozonWarehouseId) return;
   const btn = typeof event!=='undefined' && event ? event.target.closest('button') : null;
   await withButtonLoading(btn, '⏳ Отправляю…', async ()=>{
     toast('Отправляем остатки на Ozon…');
-    const c = clients.find(x=>x.id===clientId);
     try{
       const { data, error } = await sb.functions.invoke('ozon-orders-ts', { body: { clientId, action: 'push_stocks' } });
       if(error){ toast('Ozon: ' + await extractFnErrorMessage(error)); return; }
@@ -992,9 +1016,15 @@ function renderClientDetail(body){
           <button class="btn btn-primary" onclick="loadOzonProductsAndMatch('${c.id}')" title="Загружает карточки Ozon и связывает их с товарами в остатках по штрихкоду и артикулу — чтобы не было дублей">📦 Загрузить карточки Ozon и сопоставить</button>
           ${(()=>{ const st = ozonLinkStats(c); return (st.linked||st.unlinked||st.ignored) ? `<span style="font-size:12px;color:var(--ink-soft)">связано: <b>${st.linked}</b>${st.unlinked?` · без решения: <b style="color:var(--warn)">${st.unlinked}</b>`:''}${st.ignored?` · пропущено: ${st.ignored}`:''}</span>` : `<span style="font-size:12px;color:var(--ink-faint)">карточки Ozon ещё не сопоставлены — остатки на Ozon не отправятся</span>`; })()}
         </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="btn ${c.ozonAutoSync?'btn-accent':'btn-ghost'}" aria-pressed="${c.ozonAutoSync===true}" ${!c.ozonWarehouseId && !c.ozonAutoSync?'disabled':''} onclick="toggleOzonStockTransfer('${c.id}',this)">
+            Передача остатков Ozon · ${c.ozonAutoSync?'Вкл':'Выкл'}
+          </button>
+          <span style="font-size:11px;color:var(--ink-faint)">${!c.ozonWarehouseId?'Укажите склад Ozon':c.ozonAutoSync?'Разрешена автоматическая и ручная отправка':'Автоматическая и ручная отправка заблокированы'}</span>
+        </div>
         ${c.ozonWarehouseId ? `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
-            <button class="btn btn-accent" onclick="pushStocksToOzon('${c.id}')">🔄 Отправить остатки на Ozon сейчас</button>
+            <button class="btn btn-accent" ${c.ozonAutoSync?'':'disabled'} onclick="pushStocksToOzon('${c.id}')">🔄 Отправить остатки на Ozon сейчас</button>
             ${c.ozonLastSyncError
               ? `<span style="font-size:11px;color:var(--warn)" title="${escapeHtml(c.ozonLastSyncError)}">⚠ ошибка последней отправки</span>`
               : c.ozonLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на Ozon обновлены ${timeAgoRu(c.ozonLastSyncedAt)}</span>` : ''}
@@ -1040,14 +1070,14 @@ function renderClientDetail(body){
           </div><div style="font-size:11px;color:var(--ink-faint);margin-top:5px">Основной склад укажите в поле выше.</div>
         </div>
       ` : ''}
-      ${c.wbWarehouseId ? `
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
-          <button class="btn ${c.wbAutoSync?'btn-accent':'btn-ghost'}" style="padding:6px 12px;font-size:12px" onclick="toggleWbAutoSync('${c.id}')">${c.wbAutoSync?'🔄 Автосинхронизация: Вкл':'⏸ Автосинхронизация: Выкл'}</button>
-          <span style="font-size:11px;color:var(--ink-faint)">${c.wbAutoSync ? 'Остатки отправляются на WB сами, через пару секунд после изменения' : 'Отправка только вручную, кнопкой ниже'}</span>
-        </div>
-      ` : `<p style="font-size:11px;color:var(--ink-faint);margin-bottom:12px">Укажите ID склада — тогда можно будет включить автосинхронизацию</p>`}
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+        <button class="btn ${c.wbAutoSync?'btn-accent':'btn-ghost'}" aria-pressed="${c.wbAutoSync===true}" ${!c.wbWarehouseId && !c.wbAutoSync?'disabled':''} onclick="toggleWbStockTransfer('${c.id}',this)">
+          Передача остатков WB · ${c.wbAutoSync?'Вкл':'Выкл'}
+        </button>
+        <span style="font-size:11px;color:var(--ink-faint)">${!c.wbWarehouseId?'Укажите склад WB':c.wbAutoSync?'Разрешена автоматическая и ручная отправка':'Автоматическая и ручная отправка заблокированы'}</span>
+      </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-accent" ${c.wbWarehouseId?'':'disabled'} onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
+        <button class="btn btn-accent" ${c.wbWarehouseId && c.wbAutoSync?'':'disabled'} onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
         ${!c.wbWarehouseId ? '' : c.wbLastSyncError
           ? `<span style="font-size:11px;color:var(--warn)">⚠ ${escapeHtml(c.wbLastSyncError)}</span>`
           : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на WB обновлены ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
