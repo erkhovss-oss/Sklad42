@@ -705,6 +705,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   let calls=[], current={}, desired=99;
   let warehouseIds=['1','2'], primaryWarehouseId='1', stockAutoSync=true, mayManageClients=true;
   let afterStockRead;
+  let holdStockWrite, notifyStockWrite;
   const failingReads=new Set();
   const failingWrites=new Set();
   const stockHealth={};
@@ -714,7 +715,12 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     maybeSingle:async()=>({data:{size_ids:{'10':123},updated_at:new Date().toISOString()}}),
     single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:primaryWarehouseId,wb_warehouse_ids:warehouseIds,
       wb_connected:true,wb_auto_sync:stockAutoSync,...stockHealth}})})}),
-    update:patch=>({eq:async()=>{Object.assign(stockHealth,patch);return {};}}),delete:()=>({eq:()=>({eq:async()=>{leased=false;}})})}),
+    update:patch=>({eq:async()=>{
+      if('wb_auto_sync' in patch) stockAutoSync=patch.wb_auto_sync;
+      if('wb_warehouse_ids' in patch){warehouseIds=patch.wb_warehouse_ids;primaryWarehouseId=patch.wb_warehouse_id;}
+      for(const field of ['wb_last_synced_at','wb_last_sync_error']) if(field in patch) stockHealth[field]=patch[field];
+      return {};
+    }}),delete:()=>({eq:()=>({eq:async()=>{leased=false;return {};}})})}),
     rpc:async(name,args)=>{if(name==='claim_wb_stock_sync'){if(leased)return {data:false};leased=true;return {data:true};}
      if(name==='has_permission')return {data:args.permission_name==='inventory'||mayManageClients};
      return {data:[{barcode:'10',wb_available:desired}]};}};
@@ -733,6 +739,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
     }
     assert.equal(body.stocks[0].chrtId,123);
     if(failingWrites.has(warehouse)) return Response.json({}, {status:503});
+    if(holdStockWrite){notifyStockWrite();await holdStockWrite;}
     calls.push([warehouse,body.stocks[0].amount]); current[warehouse]=body.stocks[0].amount;
     return new Response(null,{status:204});
   }};
@@ -786,21 +793,51 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   }
   assert.deepEqual(calls,[]);
   const manual={action:'push_stocks_manual'};
+  const transfer=enabled=>({action:'set_stock_transfer',enabled});
   assert.equal((await invoke(undefined,manual)).status,403);
   const manager={Authorization:'Bearer staff-test'};
   mayManageClients=false;
   assert.equal((await invoke(manager,manual)).status,403);
+  assert.equal((await invoke(manager,transfer(true))).status,403);
   mayManageClients=true;
+  assert.equal((await invoke(manager,manual)).status,409);
+  assert.deepEqual(calls,[]);
+  assert.equal((await invoke(manager,transfer(true))).status,200);
   assert.equal((await invoke(manager,manual)).status,200);
   assert.deepEqual(calls,[['1',5],['2',5],['3',5]]);
-  calls=[]; desired=6; stockAutoSync=true;
+  calls=[]; desired=6;
+  let resumeStockWrite;
+  const stockWriteStarted=new Promise(resolve=>{notifyStockWrite=resolve;});
+  holdStockWrite=new Promise(resolve=>{resumeStockWrite=resolve;});
+  const running=invoke(manager,manual);
+  await stockWriteStarted;
+  assert.equal((await invoke(manager,transfer(false))).status,409);
+  assert.equal((await invoke(manager,{action:'save_warehouses',primary:'',ids:[],threshold:3})).status,409);
+  assert.equal(stockAutoSync,true);
+  resumeStockWrite();
+  assert.equal((await running).status,200);
+  holdStockWrite=undefined;
+  assert.equal((await invoke(manager,transfer(false))).status,200);
+  calls=[];
+  assert.equal((await invoke(manager,manual)).status,409);
+  assert.deepEqual(calls,[]);
+  desired=7; stockAutoSync=true;
   afterStockRead=()=>{stockAutoSync=false;};
   assert.equal((await (await invoke()).json()).skippedReason,'auto_sync_disabled');
   assert.deepEqual(calls,[]);
+  stockAutoSync=true;
+  afterStockRead=()=>{stockAutoSync=false;};
+  assert.equal((await invoke(manager,manual)).status,409);
+  assert.deepEqual(calls,[]);
+  stockAutoSync=true;
   afterStockRead=()=>{warehouseIds=[];primaryWarehouseId=null;};
   assert.equal((await invoke(manager,manual)).status,409);
   assert.deepEqual(calls,[]);
   assert.equal((await invoke(manager,manual)).status,400);
+  assert.equal((await invoke(manager,transfer(true))).status,400);
+  assert.equal((await invoke(manager,{action:'save_warehouses',primary:'1',ids:['1'],threshold:3})).status,200);
+  assert.equal(stockAutoSync,false);
+  assert.equal((await invoke(manager,manual)).status,409);
   console.log('WB mock: synchronized balances, low-stock cutoff, failed warehouse isolation, retry, durable status and authentication');
 }
 await db.close();
