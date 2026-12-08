@@ -92,13 +92,13 @@ export default {
 
     let releaseStockLease: (() => Promise<void>) | undefined;
     try {
-      const { clientId, action, postingNumber, postingNumbers, cancelReasonId, cancelReasonMessage, kizCodes, enabled } = await req.json();
+      const { clientId, action, postingNumber, postingNumbers, cancelReasonId, cancelReasonMessage, kizCodes, enabled, key, sellerId } = await req.json();
       if (!clientId) return json({ error: 'clientId обязателен' }, 400);
 
       const url = Deno.env.get('SUPABASE_URL')!;
       const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
       const sb = createClient(url, serviceKey);
-      if (action === 'push_stocks' || action === 'set_stock_transfer') {
+      if (action === 'push_stocks' || action === 'set_stock_transfer' || action === 'save_credentials') {
         if (typeof clientId !== 'string') return json({ error: 'Некорректный ID клиента' }, 400);
         const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
         if (!token) return json({ error: 'Требуется авторизация' }, 401);
@@ -128,6 +128,16 @@ export default {
 
       const { data: client, error: clientErr } = await sb.from('clients').select('*').eq('id', clientId).single();
       if (clientErr || !client) return json({ error: 'Клиент не найден' }, 404);
+      if (action === 'save_credentials') {
+        if (typeof key !== 'string' || typeof sellerId !== 'string' || Boolean(key.trim()) !== Boolean(sellerId.trim())) {
+          return json({ error: 'Укажите Client-Id и API-ключ Ozon' }, 400);
+        }
+        const { error } = await sb.from('clients').update({
+          ozon_client_id: sellerId.trim(), ozon_key: key.trim(), ozon_connected: Boolean(key.trim()), ozon_auto_sync: false,
+        }).eq('id', clientId);
+        if (error) return json({ error: 'Не удалось сохранить подключение Ozon' }, 500);
+        return json({ ok: true, enabled: false });
+      }
       if (action === 'set_stock_transfer') {
         if (enabled && (!client.ozon_connected || !client.ozon_warehouse_id || !client.ozon_client_id || !client.ozon_key)) {
           return json({ error: 'Подключите Ozon и выберите склад' }, 400);
