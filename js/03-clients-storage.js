@@ -422,11 +422,31 @@ async function pushStocksToWb(clientId){
     }
   });
 }
+async function toggleOzonStockTransfer(clientId, button){
+  const c = clients.find(x=>x.id===clientId);
+  if(!c) return;
+  const enabled = !c.ozonAutoSync;
+  await withButtonLoading(button, 'Сохраняем…', async ()=>{
+    try{
+      const {data,error} = await sb.functions.invoke('ozon-orders-ts', {body:{clientId,action:'set_stock_transfer',enabled}});
+      if(error || !data?.ok){
+        toast('Ozon: ' + (error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройку'));
+        return;
+      }
+      c.ozonAutoSync = data.enabled===true;
+      renderClients();
+      toast(c.ozonAutoSync ? 'Передача остатков на Ozon включена' : 'Передача остатков на Ozon выключена');
+    }catch{
+      toast('Не удалось сохранить настройку передачи остатков Ozon');
+    }
+  });
+}
 async function pushStocksToOzon(clientId){
+  const c = clients.find(x=>x.id===clientId);
+  if(!c?.ozonConnected || c.ozonAutoSync!==true || !c.ozonWarehouseId) return;
   const btn = typeof event!=='undefined' && event ? event.target.closest('button') : null;
   await withButtonLoading(btn, '⏳ Отправляю…', async ()=>{
     toast('Отправляем остатки на Ozon…');
-    const c = clients.find(x=>x.id===clientId);
     try{
       const { data, error } = await sb.functions.invoke('ozon-orders-ts', { body: { clientId, action: 'push_stocks' } });
       if(error){ toast('Ozon: ' + await extractFnErrorMessage(error)); return; }
@@ -992,9 +1012,15 @@ function renderClientDetail(body){
           <button class="btn btn-primary" onclick="loadOzonProductsAndMatch('${c.id}')" title="Загружает карточки Ozon и связывает их с товарами в остатках по штрихкоду и артикулу — чтобы не было дублей">📦 Загрузить карточки Ozon и сопоставить</button>
           ${(()=>{ const st = ozonLinkStats(c); return (st.linked||st.unlinked||st.ignored) ? `<span style="font-size:12px;color:var(--ink-soft)">связано: <b>${st.linked}</b>${st.unlinked?` · без решения: <b style="color:var(--warn)">${st.unlinked}</b>`:''}${st.ignored?` · пропущено: ${st.ignored}`:''}</span>` : `<span style="font-size:12px;color:var(--ink-faint)">карточки Ozon ещё не сопоставлены — остатки на Ozon не отправятся</span>`; })()}
         </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="btn ${c.ozonAutoSync?'btn-accent':'btn-ghost'}" aria-pressed="${c.ozonAutoSync===true}" ${!c.ozonWarehouseId && !c.ozonAutoSync?'disabled':''} onclick="toggleOzonStockTransfer('${c.id}',this)">
+            Передача остатков Ozon · ${c.ozonAutoSync?'Вкл':'Выкл'}
+          </button>
+          <span style="font-size:11px;color:var(--ink-faint)">${!c.ozonWarehouseId?'Укажите склад Ozon':c.ozonAutoSync?'Разрешена автоматическая и ручная отправка':'Автоматическая и ручная отправка заблокированы'}</span>
+        </div>
         ${c.ozonWarehouseId ? `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
-            <button class="btn btn-accent" onclick="pushStocksToOzon('${c.id}')">🔄 Отправить остатки на Ozon сейчас</button>
+            <button class="btn btn-accent" ${c.ozonAutoSync?'':'disabled'} onclick="pushStocksToOzon('${c.id}')">🔄 Отправить остатки на Ozon сейчас</button>
             ${c.ozonLastSyncError
               ? `<span style="font-size:11px;color:var(--warn)" title="${escapeHtml(c.ozonLastSyncError)}">⚠ ошибка последней отправки</span>`
               : c.ozonLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на Ozon обновлены ${timeAgoRu(c.ozonLastSyncedAt)}</span>` : ''}
