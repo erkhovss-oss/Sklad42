@@ -102,7 +102,7 @@ export default {
     let releaseLease: (() => Promise<void>) | undefined;
     let recordStockFailure: ((message: string) => Promise<void>) | undefined;
     try {
-      const { clientId, action, changedBarcodes, enabled, primary, ids, threshold } = await req.json();
+      const { clientId, action, changedBarcodes, enabled, primary, ids, threshold, key } = await req.json();
       if (typeof clientId !== 'string' || !clientId) return json({ error: 'clientId обязателен' }, 400);
 
       const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -117,7 +117,7 @@ export default {
       ));
       const manual = action === 'push_stocks_manual';
       const stockAction = !action || action === 'push_stocks' || manual;
-      const settingsAction = action === 'set_stock_transfer' || action === 'save_warehouses';
+      const settingsAction = action === 'set_stock_transfer' || action === 'save_warehouses' || action === 'save_credentials';
       if (manual && internal) return json({ error: 'Ручная отправка доступна сотруднику с правом «Клиенты»' }, 403);
       if (settingsAction && internal) return json({ error: 'Настройки WB доступны сотруднику с правом «Клиенты»' }, 403);
       if (!stockAction || !internal) {
@@ -162,6 +162,10 @@ export default {
             return json({ error: 'Подключите WB и выберите основной склад' }, 400);
           }
           patch = { wb_auto_sync: enabled };
+        } else if (action === 'save_credentials') {
+          if (typeof key !== 'string') return json({ error: 'Укажите ключ WB' }, 400);
+          const value = key.trim();
+          patch = { wb_key: value, wb_connected: Boolean(value), wb_auto_sync: false };
         } else {
           if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && /^\d+$/.test(id)) ||
               (ids.length ? typeof primary !== 'string' || !ids.includes(primary) : primary !== '') ||

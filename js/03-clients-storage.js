@@ -7,12 +7,12 @@ function createClient(){
   if(!name){ toast('Укажите название клиента'); return; }
   const id = 'CL-' + Date.now();
   const finalContact = contact || '—';
-  const newClient = {id, name, contact: finalContact, telegram:'', wbKey:'', wbConnected:false, wbProducts:[], storageLiters:0, pricePerLiter:3, receivingPricePerUnit:0, ozonClientId:'', ozonKey:'', ozonConnected:false, ozonWarehouseId:''};
+  const newClient = {id, name, contact: finalContact, telegram:'', wbKey:'', wbConnected:false, wbAutoSync:false, wbProducts:[], storageLiters:0, pricePerLiter:3, receivingPricePerUnit:0, ozonClientId:'', ozonKey:'', ozonConnected:false, ozonAutoSync:false, ozonWarehouseId:''};
   clients.push(newClient);
   showingNewClientForm = false;
   toast('Клиент добавлен');
   renderClients();
-  sb.from('clients').insert({id, name, contact: finalContact, telegram:'', storage_liters:0, price_per_liter:3}).then(({error})=>{
+  sb.from('clients').insert({id, name, contact: finalContact, telegram:'', storage_liters:0, price_per_liter:3, wb_auto_sync:false, ozon_auto_sync:false}).then(({error})=>{
     if(error){ console.error(error); toast('Не удалось сохранить клиента в базе'); }
   });
 }
@@ -187,28 +187,27 @@ async function recordAllStorageSnapshots(){
 
 
 
-function connectWb(clientId){
+async function connectWb(clientId){
   const client = clients.find(c=>c.id===clientId);
+  if(!client) return;
   const key = document.getElementById('wbKeyInput-'+clientId).value.trim();
   if(!key){ toast('Вставьте API-ключ'); return; }
+  if(!await saveMarketplaceClientSettings(client,'WB','save_credentials',{key})) return;
   client.wbKey = key;
   client.wbConnected = true;
-  toast('Ключ сохранён (демо-режим)');
+  client.wbAutoSync = false;
+  toast('Ключ WB сохранён. Передача остатков выключена');
   renderClients();
-  sb.from('clients').update({wb_key:key, wb_connected:true}).eq('id', clientId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить ключ в базе'); }
-  });
 }
-function disconnectWb(clientId){
+async function disconnectWb(clientId){
   const client = clients.find(c=>c.id===clientId);
+  if(!client || !await saveMarketplaceClientSettings(client,'WB','save_credentials',{key:''})) return;
   client.wbConnected = false;
+  client.wbAutoSync = false;
   client.wbKey = '';
   client.wbProducts = [];
   toast('Ключ удалён');
   renderClients();
-  sb.from('clients').update({wb_key:'', wb_connected:false}).eq('id', clientId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить в базе'); }
-  });
 }
 function savedWbWarehouseIds(client){
   const ids = client.wbWarehouseIds?.length ? client.wbWarehouseIds : [client.wbWarehouseId];
@@ -230,23 +229,24 @@ function renderSavedWbWarehouses(client){
   </div>`;
 }
 
-const wbSettingsSaving = new Set();
-async function saveWbClientSettings(client, action, settings){
-  if(wbSettingsSaving.has(client.id)) return false;
-  wbSettingsSaving.add(client.id);
+const marketplaceSettingsSaving = new Set();
+async function saveMarketplaceClientSettings(client, marketplace, action, settings){
+  const requestId = marketplace+':'+client.id;
+  if(marketplaceSettingsSaving.has(requestId)) return false;
+  marketplaceSettingsSaving.add(requestId);
   try{
-    const {data,error}=await sb.functions.invoke('wb-sync-stocks-ts', {body:{clientId:client.id,action,...settings}});
+    const slug = marketplace==='WB' ? 'wb-sync-stocks-ts' : 'ozon-orders-ts';
+    const {data,error}=await sb.functions.invoke(slug, {body:{clientId:client.id,action,...settings}});
     if(error || !data?.ok){
-      toast('WB: '+(error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройки'));
+      toast(marketplace+': '+(error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройки'));
       return false;
     }
     return true;
-  }catch(error){
-    console.error(error);
-    toast('Не удалось сохранить настройки WB');
+  }catch{
+    toast('Не удалось сохранить настройки '+marketplace);
     return false;
   }finally{
-    wbSettingsSaving.delete(client.id);
+    marketplaceSettingsSaving.delete(requestId);
   }
 }
 async function saveWbWarehouseId(clientId){
@@ -281,7 +281,7 @@ async function removeWbWarehouse(clientId, warehouseId){
   await persistWbWarehouses(client, ids.length ? primary : '', ids, client.wbStockSwitchThreshold??3);
 }
 async function persistWbWarehouses(client, primary, ids, threshold){
-  if(!await saveWbClientSettings(client,'save_warehouses',{primary,ids,threshold})) return;
+  if(!await saveMarketplaceClientSettings(client,'WB','save_warehouses',{primary,ids,threshold})) return;
   client.wbWarehouseId=primary;
   client.wbWarehouseIds=ids;
   client.wbStockSwitchThreshold=threshold;
@@ -289,30 +289,29 @@ async function persistWbWarehouses(client, primary, ids, threshold){
   toast(ids.length ? 'Склады WB сохранены. Передача остатков выключена' : 'Все склады WB убраны из настроек WMS');
   renderClients();
 }
-function connectOzon(clientId){
+async function connectOzon(clientId){
   const client = clients.find(c=>c.id===clientId);
+  if(!client) return;
   const ozonClientId = document.getElementById('ozonClientIdInput-'+clientId).value.trim();
   const key = document.getElementById('ozonKeyInput-'+clientId).value.trim();
   if(!ozonClientId || !key){ toast('Укажите Client-Id и API-ключ'); return; }
+  if(!await saveMarketplaceClientSettings(client,'Ozon','save_credentials',{sellerId:ozonClientId,key})) return;
   client.ozonClientId = ozonClientId;
   client.ozonKey = key;
   client.ozonConnected = true;
-  toast('Ключ Ozon сохранён');
+  client.ozonAutoSync = false;
+  toast('Ключ Ozon сохранён. Передача остатков выключена');
   renderClients();
-  sb.from('clients').update({ozon_client_id: ozonClientId, ozon_key: key, ozon_connected: true}).eq('id', clientId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить ключ в базе'); }
-  });
 }
-function disconnectOzon(clientId){
+async function disconnectOzon(clientId){
   const client = clients.find(c=>c.id===clientId);
+  if(!client || !await saveMarketplaceClientSettings(client,'Ozon','save_credentials',{sellerId:'',key:''})) return;
   client.ozonConnected = false;
+  client.ozonAutoSync = false;
   client.ozonClientId = '';
   client.ozonKey = '';
   toast('Ключ Ozon удалён');
   renderClients();
-  sb.from('clients').update({ozon_client_id:'', ozon_key:'', ozon_connected:false}).eq('id', clientId).then(({error})=>{
-    if(error){ console.error(error); toast('Не удалось сохранить в базе'); }
-  });
 }
 function saveOzonWarehouseId(clientId){
   const c = clients.find(x=>x.id===clientId);
@@ -351,7 +350,7 @@ async function toggleWbStockTransfer(clientId, button){
   if(!c) return;
   const enabled = !c.wbAutoSync;
   await withButtonLoading(button,'Сохраняем…',async ()=>{
-    if(!await saveWbClientSettings(c,'set_stock_transfer',{enabled})) return;
+    if(!await saveMarketplaceClientSettings(c,'WB','set_stock_transfer',{enabled})) return;
     c.wbAutoSync = enabled;
     toast(enabled ? 'Передача остатков на WB включена' : 'Передача остатков на WB выключена');
     renderClients();
@@ -431,18 +430,10 @@ async function toggleOzonStockTransfer(clientId, button){
   if(!c) return;
   const enabled = !c.ozonAutoSync;
   await withButtonLoading(button, 'Сохраняем…', async ()=>{
-    try{
-      const {data,error} = await sb.functions.invoke('ozon-orders-ts', {body:{clientId,action:'set_stock_transfer',enabled}});
-      if(error || !data?.ok){
-        toast('Ozon: ' + (error ? await extractFnErrorMessage(error) : data?.error || 'не удалось сохранить настройку'));
-        return;
-      }
-      c.ozonAutoSync = data.enabled===true;
-      renderClients();
-      toast(c.ozonAutoSync ? 'Передача остатков на Ozon включена' : 'Передача остатков на Ozon выключена');
-    }catch{
-      toast('Не удалось сохранить настройку передачи остатков Ozon');
-    }
+    if(!await saveMarketplaceClientSettings(c,'Ozon','set_stock_transfer',{enabled})) return;
+    c.ozonAutoSync = enabled;
+    renderClients();
+    toast(enabled ? 'Передача остатков на Ozon включена' : 'Передача остатков на Ozon выключена');
   });
 }
 async function pushStocksToOzon(clientId){

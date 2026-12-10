@@ -704,6 +704,7 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   }
   let calls=[], current={}, desired=99;
   let warehouseIds=['1','2'], primaryWarehouseId='1', stockAutoSync=true, mayManageClients=true;
+  let wbKey='synthetic', wbConnected=true;
   let afterStockRead;
   let holdStockWrite, notifyStockWrite;
   const failingReads=new Set();
@@ -713,10 +714,11 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   let leased=false;
   const dbMock={from:(table)=>({select:()=>({eq:()=>({
     maybeSingle:async()=>({data:{size_ids:{'10':123},updated_at:new Date().toISOString()}}),
-    single:async()=>({data:{name:'C',wb_key:'synthetic',wb_warehouse_id:primaryWarehouseId,wb_warehouse_ids:warehouseIds,
-      wb_connected:true,wb_auto_sync:stockAutoSync,...stockHealth}})})}),
+    single:async()=>({data:{name:'C',wb_key:wbKey,wb_warehouse_id:primaryWarehouseId,wb_warehouse_ids:warehouseIds,
+      wb_connected:wbConnected,wb_auto_sync:stockAutoSync,...stockHealth}})})}),
     update:patch=>({eq:async()=>{
       if('wb_auto_sync' in patch) stockAutoSync=patch.wb_auto_sync;
+      if('wb_key' in patch){wbKey=patch.wb_key;wbConnected=patch.wb_connected;}
       if('wb_warehouse_ids' in patch){warehouseIds=patch.wb_warehouse_ids;primaryWarehouseId=patch.wb_warehouse_id;}
       for(const field of ['wb_last_synced_at','wb_last_sync_error']) if(field in patch) stockHealth[field]=patch[field];
       return {};
@@ -807,11 +809,14 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   assert.deepEqual(calls,[['1',5],['2',5],['3',5]]);
   calls=[]; desired=6;
   let resumeStockWrite;
+  const credentials=key=>({action:'save_credentials',key});
   const stockWriteStarted=new Promise(resolve=>{notifyStockWrite=resolve;});
   holdStockWrite=new Promise(resolve=>{resumeStockWrite=resolve;});
   const running=invoke(manager,manual);
   await stockWriteStarted;
   assert.equal((await invoke(manager,transfer(false))).status,409);
+  assert.equal((await invoke(manager,credentials('test-replacement'))).status,409);
+  assert.equal(wbKey,'synthetic');
   assert.equal((await invoke(manager,{action:'save_warehouses',primary:'',ids:[],threshold:3})).status,409);
   assert.equal(stockAutoSync,true);
   resumeStockWrite();
@@ -837,7 +842,17 @@ for(const slug of ['wb-orders-ts','wb-sync-stocks-ts','wb-b2b-supply-ts','wb-sup
   assert.equal((await invoke(manager,transfer(true))).status,400);
   assert.equal((await invoke(manager,{action:'save_warehouses',primary:'1',ids:['1'],threshold:3})).status,200);
   assert.equal(stockAutoSync,false);
+  assert.equal((await invoke(manager,transfer(true))).status,200);
+  assert.equal((await invoke(manager,credentials('test-replacement'))).status,200);
+  assert.equal(wbKey,'test-replacement');
+  assert.equal(stockAutoSync,false);
   assert.equal((await invoke(manager,manual)).status,409);
+  assert.equal((await invoke(manager,credentials(''))).status,200);
+  assert.equal(wbConnected,false);
+  assert.equal((await invoke(manager,credentials('test-reconnect'))).status,200);
+  assert.equal(wbConnected,true);
+  assert.equal(stockAutoSync,false);
+  assert.deepEqual(calls,[]);
   console.log('WB mock: synchronized balances, low-stock cutoff, failed warehouse isolation, retry, durable status and authentication');
 }
 await db.close();
