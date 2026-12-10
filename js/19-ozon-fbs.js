@@ -472,6 +472,47 @@ function ozBarcodeOf(order){
   const of = ozonOffers.find(x=>x.clientName===order.clientName && x.offerId===order.article);
   return (of && (of.barcodes||[])[0]) || '';
 }
+function ozProductScanCode(value){
+  return fromRuLayout(value.trim()).replace(/^\](?:E[0-4]|C0)(?=\d+$)/i,'');
+}
+function ozBarcodeMatchesOrder(order, inv, code){
+  const scanned = normalizeInventoryBarcode(code);
+  if(!scanned) return false;
+  const expected = normalizeInventoryBarcode(ozBarcodeOf(order));
+  if(scanned===expected || (!expected && !inv)) return true;
+  if(ozonOffers.some(of=>of.clientName===order.clientName && of.offerId===order.article &&
+      (of.barcodes||[]).some(candidate=>normalizeInventoryBarcode(candidate)===scanned))) return true;
+  if(!inv) return false;
+  const match = findInventoryItemByBarcode(code,order.clientName,inv.warehouseId||'MAIN');
+  return !!match && match.sku===inv.sku && (match.size||'')===(inv.size||'');
+}
+function ozWireProductScan(input, order){
+  const wizard = ozWiz;
+  let reading = false;
+  input.addEventListener('keydown', async e=>{
+    if(e.key!=='Enter' || e.isComposing) return;
+    e.preventDefault();
+    if(reading) return;
+    reading = true;
+    // Let the scanner's final input reach the field before reading it.
+    await new Promise(resolve=>setTimeout(resolve,0));
+    reading = false;
+    if(!input.isConnected || ozWiz!==wizard || wizard.bcOk || wizard.busy) return;
+    const code = ozProductScanCode(input.value);
+    input.value = '';
+    if(!code) return;
+    if(code===NEXT_ORDER_QR_CODE){ ozWizBack(); return; }
+    if(!ozBarcodeMatchesOrder(order,ozonItemForOrder(order),code)){
+      playBeep('error');
+      const expected = ozBarcodeOf(order);
+      toast(/^\d+$/.test(code) && /^\d+$/.test(expected) && code.length!==expected.length
+        ? `Сканер передал ${code.length} цифр, на этикетке ${expected.length}. Проверьте ввод сканера и повторите`
+        : 'Штрихкод не совпадает с товаром этого отправления');
+      return;
+    }
+    ozBarcodeConfirmed();
+  });
+}
 async function ozRenderBarcodeBox(order){
   const box = document.getElementById('ozBarcodeBox'); const bc = ozBarcodeOf(order);
   if(!box || !bc) return;
@@ -576,18 +617,7 @@ function ozRenderWizard(){
   const bc = document.getElementById('ozBcInput');
   if(bc){
     forceEnglishInput(bc); if(!ozWiz.bcOk) bc.focus();
-    bc.addEventListener('keydown', e=>{
-      if(e.key!=='Enter') return;
-      const code = fromRuLayout(bc.value.trim()); bc.value = '';
-      if(!code) return;
-      if(code===NEXT_ORDER_QR_CODE){ ozWizBack(); return; }
-      const inv = pi.inv;
-      const okBc = !ozBarcodeOf(order) && !(inv) ? true
-        : (inv && findInventoryItemByBarcode(code, order.clientName)===inv)
-          || ozonOffers.some(of=>of.clientName===order.clientName && of.offerId===order.article && (of.barcodes||[]).includes(code));
-      if(!okBc){ playBeep('error'); toast('Штрихкод не совпадает с товаром этого отправления'); return; }
-      ozBarcodeConfirmed();
-    });
+    ozWireProductScan(bc,order);
   }
   ozWireKiz(order);
   if(pi.cell && !ozWiz.bcOk && !ozWiz.announced){ ozWiz.announced = true; try{ announceCell(pi.cell); }catch(e){} }

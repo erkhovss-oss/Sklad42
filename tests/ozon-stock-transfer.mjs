@@ -3,6 +3,43 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
+const ui = fs.readFileSync(new URL('../js/19-ozon-fbs.js', import.meta.url), 'utf8');
+const inventoryUi = fs.readFileSync(new URL('../js/02-inventory.js', import.meta.url), 'utf8');
+const scannedOrder = {clientName:'Test',article:'A'};
+const scannedItem = {sku:'A',size:'M',warehouseId:'MAIN'};
+const barcode = '4693408912585';
+const scanMessages = [];
+let confirmedScans = 0;
+const scan = vm.createContext({
+  fromRuLayout:value=>value, ozBarcodeOf:()=>barcode, ozonItemForOrder:()=>scannedItem,
+  ozonOffers:[{clientName:'Test',offerId:'A',barcodes:['000123']},{clientName:'Other',offerId:'A',barcodes:['456']}],
+  findInventoryItemByBarcode:(code,client,warehouse)=>code==='789' && client==='Test' && warehouse==='MAIN' ? {...scannedItem} : null,
+  ozWiz:{}, NEXT_ORDER_QR_CODE:'NEXT', playBeep(){}, toast:message=>scanMessages.push(message),
+  ozBarcodeConfirmed:()=>{confirmedScans++;}, setTimeout,
+});
+vm.runInContext(inventoryUi.slice(inventoryUi.indexOf('function normalizeInventoryBarcode'),inventoryUi.indexOf('function findInventoryItemByBarcode')),scan);
+vm.runInContext(ui.slice(ui.indexOf('function ozProductScanCode'),ui.indexOf('async function ozRenderBarcodeBox')),scan);
+assert.equal(scan.ozBarcodeMatchesOrder(scannedOrder,scannedItem,'123'),true);
+assert.equal(scan.ozBarcodeMatchesOrder(scannedOrder,scannedItem,'789'),true);
+assert.equal(scan.ozBarcodeMatchesOrder(scannedOrder,scannedItem,'456'),false);
+const scanInput = {isConnected:true,addEventListener(_type,handler){this.handle=handler;}};
+scan.ozWireProductScan(scanInput,scannedOrder);
+const enter = ()=>scanInput.handle({key:'Enter',preventDefault(){}});
+scanInput.value=']E0'+barcode.slice(0,-1);
+const inProgress=enter();
+scanInput.value+=barcode.at(-1);
+await inProgress;
+assert.equal(confirmedScans,1);
+scanInput.value=barcode.slice(0,-1);
+await enter();
+assert.equal(confirmedScans,1);
+assert.match(scanMessages.at(-1),/12 цифр, на этикетке 13/);
+scanInput.value=barcode;
+const stale=enter();
+scan.ozWiz={};
+await stale;
+assert.equal(confirmedScans,1);
+
 const source = fs.readFileSync(new URL('../supabase/functions/ozon-orders-ts/ozon-orders-ts.ts', import.meta.url), 'utf8');
 const client = {id:'client',name:'Test',ozon_connected:true,ozon_warehouse_id:'15',
   ozon_client_id:'seller',ozon_key:'sandbox-only',ozon_auto_sync:false};
