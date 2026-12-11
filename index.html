@@ -564,6 +564,7 @@
   .dds-month-grid thead tr,.dds-month-grid .dds-month-balance{--dds-row:var(--bg);}
   .dds-month-grid .dds-month-income{--dds-row:var(--ok-bg);}
   .dds-month-grid .dds-month-expense{--dds-row:var(--warn-bg);}
+  .dds-month-grid .dds-month-tax{--dds-row:var(--bg);}
   .dds-month-grid .dds-month-client-detail th{padding-left:24px;color:var(--ink-soft);}
   .dds-month-client-toggle{display:flex;align-items:center;gap:6px;border:0;padding:0;background:transparent;color:inherit;font:inherit;font-weight:600;text-align:left;cursor:pointer;}
   .dds-month-grid th,.dds-month-grid td{background:var(--dds-row);border-bottom:1px solid var(--line);border-right:1px solid var(--line);text-align:right;padding:8px;white-space:nowrap;}
@@ -1025,6 +1026,7 @@
             <button type="button" class="btn btn-ghost" onclick="loadDdsMonth()">Обновить</button>
           </div>
           <p style="font-size:13px;color:var(--ink-soft);margin:0 0 12px">Раскройте строку клиента, чтобы увидеть его приход и расход. Нажмите ячейку, чтобы посмотреть или добавить операции за день.</p>
+          <p style="font-size:13px;color:var(--ink-soft);margin:0 0 12px">В балансе с налогом используется расчёт 7% от каждого прихода. Фактические платежи по налогу входят в баланс по операциям.</p>
           <div id="ddsMonthGrid"></div>
         </div>
         <dialog id="ddsMonthCellDialog" class="dds-month-dialog" aria-labelledby="ddsMonthCellTitle"></dialog>
@@ -1188,7 +1190,7 @@
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
 <script src="js/05-fbs.js?v=20261211-fbs-supply-checkbox"></script>
 <script src="js/06-outbound-boxes.js?v=20261122c"></script>
-<script src="js/07-dds-billing.js?v=20261211-dds-client-cashflow"></script>
+<script src="js/07-dds-billing.js?v=20261211-dds-edit-operations"></script>
 <script src="js/08-warehouses-consumables.js?v=20261122c"></script>
 <script src="js/09-returns-journal.js?v=20261127-wb-stock-integrity"></script>
 <script src="js/10-kits-company-settings.js?v=20261206-kit-component-search"></script>

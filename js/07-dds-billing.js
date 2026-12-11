@@ -113,6 +113,21 @@ async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,desc
   toast(`${type==='income'?'Приход':'Расход'} добавлен: ${amount.toFixed(2)} ₽`);
   return entry;
 }
+async function updateDdsManualEntry(entry, changes){
+  if(!entry.id.startsWith('DDS-') || (myWarehouseId() && entry.warehouseId!==myWarehouseId())) throw new Error('Операция недоступна для редактирования');
+  let query = sb.from('dds_entries').update(changes).eq('id',entry.id).eq('amount',entry.amount).eq('category',entry.category);
+  query = entry.description ? query.eq('description',entry.description) : query.or('description.is.null,description.eq.');
+  const {data,error} = await query.select('id').maybeSingle();
+  if(error) throw error;
+  if(!data) throw new Error('Операция изменилась. Закройте окно и обновите таблицу');
+  const updated = {...entry,...changes};
+  const index = ddsEntries.findIndex(row=>row.id===entry.id);
+  if(index>=0) ddsEntries[index] = updated;
+  else ddsEntries.unshift(updated);
+  renderDdsTable();
+  toast('Операция обновлена');
+  return updated;
+}
 async function deleteDdsEntry(id){
   if(!await customConfirm('Удалить эту операцию?')) return;
   ddsEntries = ddsEntries.filter(d=>d.id!==id);
@@ -521,6 +536,15 @@ function renderDdsMonthGrid(){
   const totals = rows=>Array.from({length:days},(_,i)=>sum(rows.map(row=>row.amounts[i])));
   const income = totals(incomeRows);
   const expense = totals(expenseRows);
+  const taxPaid = categories.expense.get('Налоги')?.amounts ?? income.map(()=>0);
+  const taxAccrued = income.map(()=>0);
+  for(const entry of entries){
+    if(entry.type!=='income') continue;
+    const kopeks = Math.round(Math.abs(entry.amount)*100);
+    taxAccrued[Number(entry.date.slice(-2))-1] += Math.sign(entry.amount)*Math.round(kopeks*7/100);
+  }
+  const balance = income.map((amount,i)=>amount-expense[i]);
+  const balanceWithTax = balance.map((amount,i)=>amount+taxPaid[i]-taxAccrued[i]);
   const incomeTotal = sum(income);
   const money = amount=>amount ? ddsMonthAmount.format(amount/100) : '—';
   const endCells = amounts=>{
@@ -544,7 +568,7 @@ function renderDdsMonthGrid(){
       const net = income.map((_,i)=>(received?.amounts[i]||0)-(spent?.amounts[i]||0));
       const header = `<button type="button" class="dds-month-client-toggle" data-client-key="${escapeHtml(key)}"
         aria-expanded="${expanded}" onclick="toggleDdsMonthClient(this)"><span aria-hidden="true">${expanded?'▾':'▸'}</span>${escapeHtml(client.label)}</button>`;
-      return summary(header,net,'client') + (expanded
+      return `<tr class="dds-month-client"><th scope="row">${header}</th>${net.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" aria-label="${escapeHtml('Показать приход и расход · '+client.label+' · '+(i+1)+'.'+month.slice(5))}" onclick="this.closest('tr').querySelector('[data-client-key]').click()">${money(amount)}</button></td>`).join('')}${endCells(net)}</tr>` + (expanded
         ? [['income',received,'Приход'],['expense',spent,'Расход']].map(([type,row,childLabel])=>
             detail(row || {...client,type,amounts:income.map(()=>0),entries:income.map(()=>[])},childLabel)).join('')
         : '');
@@ -554,10 +578,12 @@ function renderDdsMonthGrid(){
     <table class="dds-month-grid" aria-label="Операции за месяц в рублях">
       <thead><tr><th scope="col">${byClient?'Клиент':'Категория'}</th>${income.map((_,i)=>`<th scope="col">${String(i+1).padStart(2,'0')}.${month.slice(5)}</th>`).join('')}<th scope="col">За месяц, ₽</th><th scope="col">Доля от прихода</th></tr></thead>
       <tbody>
-        ${summary('Баланс',income.map((amount,i)=>amount-expense[i]),'balance')}
+        ${summary('Баланс по операциям',balance,'balance')}
+        ${summary('Баланс с налогом 7%',balanceWithTax,'balance')}
         ${summary('Приход',income,'income')}
         ${byClient ? clientRows() : incomeRows.map(row=>detail(row)).join('')}
-        ${summary('Расходы',expense,'expense')}${expenseRows.map(row=>detail(row)).join('')}
+        ${summary('Расходы по операциям',expense,'expense')}${expenseRows.map(row=>row.category==='Налоги'
+          ? summary('Налоги · расчёт 7%',taxAccrued,'tax')+detail(row,'Налоги · оплачено') : detail(row)).join('')}
       </tbody>
     </table>
   </div>`;
@@ -566,35 +592,39 @@ function renderDdsMonthGrid(){
   scroll.scrollTop = scrollTop;
 }
 
-function openDdsMonthCell(rowIndex,dayIndex){
+function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   const report = ddsMonthReport;
   const row = report?.rows[rowIndex];
   if(!row || !hasPermission('dds')) return;
   const date = report.month+'-'+String(dayIndex+1).padStart(2,'0');
   const entries = row.entries[dayIndex];
+  const editing = entries[editIndex];
+  if(editing && !editing.id.startsWith('DDS-')) return;
   const dialog = document.getElementById('ddsMonthCellDialog');
   const warehouse = myWarehouseId();
-  const categoryOptions = [...new Set([row.category,...DDS_CATEGORIES[row.type]].filter(Boolean))];
+  const categoryOptions = [...new Set([editing?.category,...DDS_CATEGORIES[row.type]].filter(Boolean))];
   const label = row.type==='income'?'Приход':'Расход';
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
-    ${entries.length ? `<ul>${entries.map(entry=>`<li>${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}</li>`).join('')}</ul>` : ''}
+    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
+      ${entry.id.startsWith('DDS-') ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
-      ${row.canAdd ? `<div class="dds-month-fields">
-        ${row.category ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('')}</select></label>`}
-        ${!row.byClient ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
-        ${!warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
-        <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" required autofocus></label>
-        <label>Комментарий<input class="search" name="description"></label>
+      ${editing || row.canAdd ? `<div class="dds-month-fields">
+        ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}</select></label>`}
+        ${!editing && !row.byClient ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
+        ${!editing && !warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
+        <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" value="${editing?.amount ?? ''}" required autofocus></label>
+        <label>Комментарий<input class="search" name="description" value="${escapeHtml(editing?.description)}"></label>
       </div>` : ''}
       <p class="dds-month-error" role="alert" hidden></p>
       <div class="dds-month-actions">
-        <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()">Закрыть</button>
-        ${row.canAdd ? '<button type="submit" class="btn btn-primary">Добавить операцию</button>' : ''}
+        ${editing ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex})">Назад</button>` : '<button type="button" class="btn btn-ghost" onclick="this.closest(\'dialog\').close()">Закрыть</button>'}
+        ${editing || row.canAdd ? `<button type="submit" class="btn btn-primary">${editing?'Сохранить изменения':'Добавить операцию'}</button>` : ''}
       </div>
     </form>`;
   const form = dialog.querySelector('form');
-  dialog.showModal();
+  if(!dialog.open) dialog.showModal();
+  else form.querySelector('[name="amount"]')?.focus();
   form.onsubmit = async event=>{
     event.preventDefault();
     const data = new FormData(form);
@@ -611,16 +641,20 @@ function openDdsMonthCell(rowIndex,dayIndex){
     buttons.forEach(button=>{ button.disabled = true; });
     dialog.oncancel = event=>event.preventDefault();
     try{
-      const entry = await saveDdsEntry({type:row.type,category:row.category||data.get('category'),amount,date,
-        clientId:row.clientId||data.get('clientId'),warehouseId:data.get('warehouseId'),description:String(data.get('description')||'').trim()});
+      const description = String(data.get('description')||'').trim();
+      const entry = editing
+        ? await updateDdsManualEntry(editing,{category:data.get('category'),amount,description})
+        : await saveDdsEntry({type:row.type,category:row.category||data.get('category'),amount,date,
+          clientId:row.clientId||data.get('clientId'),warehouseId:data.get('warehouseId'),description});
       dialog.close();
       if(ddsMonthReport===report){
-        report.entries.push(entry);
+        if(editing) report.entries = report.entries.map(existing=>existing.id===editing.id ? entry : existing);
+        else report.entries.push(entry);
         renderDdsMonthGrid();
       }
     }catch(error){
       console.error(error);
-      message.textContent = 'Не удалось сохранить операцию. Повторите попытку.';
+      message.textContent = editing ? error.message || 'Не удалось сохранить изменения.' : 'Не удалось сохранить операцию. Повторите попытку.';
       message.hidden = false;
     }finally{
       dialog.oncancel = null;
