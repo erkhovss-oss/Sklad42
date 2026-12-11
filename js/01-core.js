@@ -524,6 +524,7 @@ function applyNavPermissions(){
 let dashboardStats = null;
 let dashboardFbs = null;      // заказы и начисления FBS за выбранный период
 let dashFbsClient = '';       // фильтр по клиенту в блоке «Заказы FBS» (пусто — все)
+let dashFbsDateBasis = 'created';
 let dashboardLoadId = 0;
 let dashFbsLoadId = 0;
 function setDashboardPeriod(days){
@@ -535,7 +536,7 @@ function setDashboardPeriod(days){
 }
 async function loadDashboard(){
   const loadId = ++dashboardLoadId;
-  ++dashFbsLoadId;
+  const fbsLoadId = ++dashFbsLoadId;
   const body = document.getElementById('dashboardBody');
   let from = document.getElementById('dashDateFrom').value;
   let to = document.getElementById('dashDateTo').value;
@@ -548,29 +549,43 @@ async function loadDashboard(){
   body.innerHTML = `<div class="panel empty">Загрузка…</div>`;
   const [statsRes, fbsRes] = await Promise.all([
     sb.rpc('get_dashboard_stats', { p_date_from: from, p_date_to: to }),
-    loadDashFbsData(from, to, dashFbsClient)
+    loadDashFbsData(from, to, dashFbsClient, dashFbsDateBasis)
   ]);
   if(loadId!==dashboardLoadId) return;
   const { data, error } = statsRes;
   if(error){ console.error(error); body.innerHTML = `<div class="panel empty">Не удалось загрузить аналитику</div>`; return; }
-  dashboardFbs = fbsRes;
+  if(fbsLoadId===dashFbsLoadId) dashboardFbs = fbsRes;
   dashboardStats = data;
   renderDashboard(data);
 }
-// смена клиента в блоке «Заказы FBS» — перезагружаем только его данные
-async function setDashFbsClient(name){
+function setDashFbsClient(name){
   dashFbsClient = name || '';
+  return refreshDashFbs();
+}
+function setDashFbsDateBasis(basis){
+  if(basis!=='created' && basis!=='shipped') return;
+  dashFbsDateBasis = basis;
+  return refreshDashFbs();
+}
+async function refreshDashFbs(){
   const loadId = ++dashFbsLoadId;
   const from = document.getElementById('dashDateFrom').value;
   const to = document.getElementById('dashDateTo').value;
-  const fbs = await loadDashFbsData(from, to, dashFbsClient);
+  dashboardFbs = {loading:true};
+  updateDashFbsPanel();
+  const fbs = await loadDashFbsData(from, to, dashFbsClient, dashFbsDateBasis);
   if(loadId!==dashFbsLoadId) return;
   dashboardFbs = fbs;
-  if(dashboardStats) renderDashboard(dashboardStats);
+  updateDashFbsPanel();
 }
-async function loadDashFbsData(from, to, clientName){
+function updateDashFbsPanel(){
+  const panel = document.getElementById('dashFbsPanel');
+  if(panel) panel.outerHTML = renderDashFbsPanel();
+}
+async function loadDashFbsData(from, to, clientName, basis){
+  const rpc = basis==='shipped' ? 'get_fbs_shipments_stats' : 'get_fbs_orders_stats';
   const [orders, revenue] = await Promise.all([
-    sb.rpc('get_fbs_orders_stats', {p_date_from:from,p_date_to:to,p_client_name:clientName || null}),
+    sb.rpc(rpc, {p_date_from:from,p_date_to:to,p_client_name:clientName || null}),
     hasPermission('dds') ? loadDashFbsRevenue(from, to, clientName) : null
   ]);
   if(orders.error) console.error(orders.error);
@@ -610,9 +625,9 @@ function renderDashFbsRevenue(revenue){
     <div class="stat"><div class="val" style="color:var(--ok)">${rubles(revenue.total)}</div><div class="lbl">Всего выручка FBS</div></div>
   </div>`;
 }
-function renderFbsOrdersChart(rows, w, h){
+function renderFbsOrdersChart(rows, w, h, showOzon){
   if(!rows || !rows.length) return `<div style="color:var(--ink-faint);font-size:13px;padding:20px 0">Нет данных за период</div>`;
-  const max = Math.max(1, ...rows.map(r=>Math.max(r.wb, r.ozon)));
+  const max = Math.max(1, ...rows.map(r=>showOzon ? Math.max(r.wb, r.ozon) : r.wb));
   const padL = 34, padB = 22, padT = 8;
   const innerW = w - padL, innerH = h - padB - padT;
   const slot = innerW / rows.length;
@@ -625,33 +640,44 @@ function renderFbsOrdersChart(rows, w, h){
     const cx = padL + i*slot + slot/2;
     const wbH = (r.wb / max) * innerH, ozH = (r.ozon / max) * innerH;
     const label = i % step === 0 ? `<text x="${cx}" y="${h-6}" text-anchor="middle" font-size="10" fill="var(--ink-faint)">${fmt(r.d)}</text>` : '';
-    return `<g><title>${fmt(r.d)}.${r.d.slice(0,4)}: WB ${r.wb}, Ozon ${r.ozon}</title>
+    return `<g><title>${fmt(r.d)}.${r.d.slice(0,4)}: WB ${r.wb}${showOzon?`, Ozon ${r.ozon}`:''}</title>
       <rect x="${padL + i*slot}" y="${padT}" width="${slot}" height="${innerH}" fill="transparent"></rect>
-      <rect x="${cx - barW - 0.5}" y="${padT + innerH - wbH}" width="${barW}" height="${wbH}" fill="${FBS_WB_COLOR}" rx="1"></rect>
-      <rect x="${cx + 0.5}" y="${padT + innerH - ozH}" width="${barW}" height="${ozH}" fill="${FBS_OZON_COLOR}" rx="1"></rect>${label}</g>`;
+      <rect x="${showOzon ? cx-barW-0.5 : cx-barW/2}" y="${padT + innerH - wbH}" width="${barW}" height="${wbH}" fill="${FBS_WB_COLOR}" rx="1"></rect>
+      ${showOzon?`<rect x="${cx + 0.5}" y="${padT + innerH - ozH}" width="${barW}" height="${ozH}" fill="${FBS_OZON_COLOR}" rx="1"></rect>`:''}${label}</g>`;
   }).join('');
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">${grid}${groups}</svg>`;
 }
 function renderDashFbsPanel(){
   const f = dashboardFbs?.orders;
+  const shipped = dashFbsDateBasis==='shipped';
   const clientOpts = `<option value="">Все клиенты</option>` + clients.map(c=>`<option value="${escapeHtml(c.name)}" ${c.name===dashFbsClient?'selected':''}>${escapeHtml(c.name)}</option>`).join('');
   const head = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-      <div class="eyebrow">Заказы FBS за период · по дате создания, МСК</div>
-      <select class="search" style="width:230px" onchange="setDashFbsClient(this.value)">${clientOpts}</select>
+      <div class="eyebrow">Заказы FBS за период · МСК</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select class="search" aria-label="Дата для отчёта FBS" onchange="setDashFbsDateBasis(this.value)">
+          <option value="created" ${shipped?'':'selected'}>По дате создания</option>
+          <option value="shipped" ${shipped?'selected':''}>По дате отгрузки</option>
+        </select>
+        <select class="search" aria-label="Клиент для отчёта FBS" onchange="setDashFbsClient(this.value)">${clientOpts}</select>
+      </div>
     </div>`;
-  const total = f ? f.wb.total + f.ozon.total : 0;
-  const canceled = f ? f.wb.cancelled + f.ozon.cancelled : 0;
-  return `<div class="panel" style="padding:18px;margin-bottom:16px">
+  const total = f && !shipped ? f.wb.total + f.ozon.total : 0;
+  const canceled = f && !shipped ? f.wb.cancelled + f.ozon.cancelled : 0;
+  return `<div id="dashFbsPanel" class="panel" style="padding:18px;margin-bottom:16px">
     ${head}
-    ${f ? `<div class="stat-row" style="margin-bottom:14px">
+    ${dashboardFbs?.loading ? '<div style="font-size:13px" role="status">Загрузка заказов FBS…</div>'
+    : f && shipped ? `<div class="stat-row" style="margin-bottom:14px">
+      <div class="stat"><div class="val" style="color:${FBS_WB_COLOR}">${f.wb.total.toLocaleString('ru-RU')}</div><div class="lbl">Wildberries · по дате закрытия поставки</div></div>
+      <div class="stat"><div class="val">—</div><div class="lbl">Ozon · фактические даты отгрузки не сохраняются</div></div>
+    </div>` : f ? `<div class="stat-row" style="margin-bottom:14px">
       <div class="stat"><div class="val" style="color:${FBS_WB_COLOR}">${f.wb.total.toLocaleString('ru-RU')}</div><div class="lbl">Wildberries · из них отменено ${f.wb.cancelled.toLocaleString('ru-RU')}</div></div>
       <div class="stat"><div class="val" style="color:${FBS_OZON_COLOR}">${f.ozon.total.toLocaleString('ru-RU')}</div><div class="lbl">Ozon · из них отменено ${f.ozon.cancelled.toLocaleString('ru-RU')}</div></div>
       <div class="stat"><div class="val">${total.toLocaleString('ru-RU')}</div><div class="lbl">Всего заказов FBS</div></div>
       <div class="stat"><div class="val">${(total - canceled).toLocaleString('ru-RU')}</div><div class="lbl">Без отменённых</div></div>
     </div>` : `<div style="color:var(--ink-faint);font-size:13px">Не удалось загрузить заказы FBS</div>`}
     ${renderDashFbsRevenue(dashboardFbs?.revenue)}
-    ${f ? `<div style="font-size:12px;color:var(--ink-faint);margin-bottom:6px"><span style="color:${FBS_WB_COLOR}">■</span> Wildberries &nbsp; <span style="color:${FBS_OZON_COLOR}">■</span> Ozon · заказов в день</div>
-    ${renderFbsOrdersChart(f.byDay, 900, 190)}` : ''}
+    ${f ? `<div style="font-size:12px;color:var(--ink-faint);margin-bottom:6px"><span style="color:${FBS_WB_COLOR}">■</span> Wildberries${shipped?' · отгружено заказов в день':` &nbsp; <span style="color:${FBS_OZON_COLOR}">■</span> Ozon · заказов в день`}</div>
+    ${renderFbsOrdersChart(f.byDay, 900, 190, !shipped)}` : ''}
   </div>`;
 }
 function renderMiniBarChart(rows, w, h){
