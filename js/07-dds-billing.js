@@ -1,4 +1,5 @@
 // ---------- DDS (движение денежных средств) ----------
+const MANUAL_DDS_PREFIX = 'DDS-';
 async function loadDdsEntries(){
   const { data, error } = await sb.from('dds_entries').select('*').order('date',{ascending:false}).limit(50000);
   if(error){ console.error(error); return; }
@@ -103,7 +104,7 @@ async function createDdsEntry(button){
 }
 async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,description}){
   const client = clients.find(c=>c.id===clientId);
-  const row = {id:'DDS-'+crypto.randomUUID(),type,category,amount,description,client_id:client?.id||null,client_name:client?.name||null,
+  const row = {id:MANUAL_DDS_PREFIX+crypto.randomUUID(),type,category,amount,description,client_id:client?.id||null,client_name:client?.name||null,
     date,warehouse_id:myWarehouseId()||warehouseId||'MAIN',employee_id:currentUser?.id||null,employee_name:currentUser?.name||null};
   const {error} = await sb.from('dds_entries').insert(row);
   if(error) throw error;
@@ -114,7 +115,7 @@ async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,desc
   return entry;
 }
 async function updateDdsManualEntry(entry, changes){
-  if(!entry.id.startsWith('DDS-') || (myWarehouseId() && entry.warehouseId!==myWarehouseId())) throw new Error('Операция недоступна для редактирования');
+  if(!entry.id.startsWith(MANUAL_DDS_PREFIX) || (myWarehouseId() && entry.warehouseId!==myWarehouseId())) throw new Error('Операция недоступна для редактирования');
   let query = sb.from('dds_entries').update(changes).eq('id',entry.id).eq('amount',entry.amount).eq('category',entry.category);
   query = entry.description ? query.eq('description',entry.description) : query.or('description.is.null,description.eq.');
   const {data,error} = await query.select('id').maybeSingle();
@@ -458,7 +459,8 @@ async function loadDdsMonth(){
   const pageSize = 500;
   try{
     for(let offset=0;;offset+=pageSize){
-      let query = sb.from('dds_entries').select('*').gte('date',month+'-01').lte('date',month+'-'+days).order('id');
+      let query = sb.from('dds_entries').select('*').like('id',MANUAL_DDS_PREFIX+'%')
+        .gte('date',month+'-01').lte('date',month+'-'+days).order('id');
       if(warehouse==='MAIN') query = query.or('warehouse_id.eq.MAIN,warehouse_id.is.null');
       else if(warehouse) query = query.eq('warehouse_id',warehouse);
       const {data,error} = await query.range(offset,offset+pageSize-1);
@@ -599,7 +601,7 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   const date = report.month+'-'+String(dayIndex+1).padStart(2,'0');
   const entries = row.entries[dayIndex];
   const editing = entries[editIndex];
-  if(editing && !editing.id.startsWith('DDS-')) return;
+  if(editing && !editing.id.startsWith(MANUAL_DDS_PREFIX)) return;
   const dialog = document.getElementById('ddsMonthCellDialog');
   const warehouse = myWarehouseId();
   const categoryOptions = [...new Set([editing?.category,...DDS_CATEGORIES[row.type]].filter(Boolean))];
@@ -607,7 +609,7 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
     ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
-      ${entry.id.startsWith('DDS-') ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>` : ''}</li>`).join('')}</ul>` : ''}
+      ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
       ${editing || row.canAdd ? `<div class="dds-month-fields">
         ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}</select></label>`}
