@@ -136,9 +136,11 @@ await db.exec(`
 create role anon; create role authenticated; create role service_role;
 create schema auth;
 create function auth.uid() returns uuid language sql as 'select null::uuid';
-create table employees(id text,name text,active bool,auth_user_id uuid, warehouse_id text);
+create table employees(id text,name text,active bool,auth_user_id uuid, warehouse_id text, role_id text);
+create table roles(id text primary key, permissions jsonb);
 create function current_employee() returns employees language sql security definer set search_path to 'public' as 'select e.* from public.employees e where e.auth_user_id=auth.uid() and e.active limit 1';
 create function has_permission(text) returns bool language sql as 'select true';
+create function is_active_staff() returns bool language sql as 'select true';
 create schema vault;
 create table vault.decrypted_secrets(name text, decrypted_secret text);
 create schema net;
@@ -152,6 +154,7 @@ create table returns(id text primary key,sku text,name text,size text,client_nam
 create table wb_orders(order_id bigint primary key,client_id text,client_name text,barcode text,article text,supplier_status text,wb_status text,kiz_status text);
 alter table wb_orders add column wb_supply_id text;
 create table wb_supplies(id text primary key, client_id text, closed_at timestamptz);
+create table dds_entries(id text primary key, client_id text, type text, category text, amount numeric, warehouse_id text, date date);
 create table wb_fbs_stock_operations(order_id bigint primary key,client_id text,state text,items jsonb,updated_at timestamptz default now());
 create table kit_components(kit_sku text,kit_size text,kit_client_name text,kit_warehouse_id text,component_sku text,component_size text,qty_needed numeric);
 create table ozon_orders(article text,client_name text,status text,qty int);
@@ -174,10 +177,15 @@ await db.exec(`
     (10003,'b','B','complete','other'),(10004,'c','C','complete','next'),
     (10005,'c','C','complete','open'),(10006,'c','C','cancel','late'),
     (10007,'c','C','confirm','late'),(10008,'c','C','complete','other');
+  insert into dds_entries values
+    ('FBS-SHIP-10001','c','income','Отгрузка FBS',45,'MAIN','2026-12-11'),
+    ('FBS-SHIP-10002','c','income','Отгрузка FBS',45.25,'MAIN','2026-12-10'),
+    ('FBS-SHIP-10003','b','income','Отгрузка FBS',50,'MAIN','2026-12-11'),
+    ('FBS-SHIP-10006','c','income','Отгрузка FBS',45,'MAIN','2026-12-11');
 `);
 const shipmentStats=client=>first("select get_fbs_shipments_stats('2026-12-11','2026-12-11',$1)",[client]);
-assert.deepEqual(await shipmentStats(null),{wb:{total:2},byDay:[{d:'2026-12-11',wb:2,ozon:0}]});
-assert.deepEqual(await shipmentStats('C'),{wb:{total:1},byDay:[{d:'2026-12-11',wb:1,ozon:0}]});
+assert.deepEqual(await shipmentStats(null),{wb:{total:2},byDay:[{d:'2026-12-11',wb:2,ozon:0}],revenue:{wb:9525}});
+assert.deepEqual(await shipmentStats('C'),{wb:{total:1},byDay:[{d:'2026-12-11',wb:1,ozon:0}],revenue:{wb:4525}});
 assert.equal((await shipmentStats('unknown')).wb.total,0);
 assert.equal(await first("select has_function_privilege('anon','public.get_fbs_shipments_stats(date,date,text)','execute')"),false);
 assert.equal(await first("select has_function_privilege('authenticated','public.get_fbs_shipments_stats(date,date,text)','execute')"),true);
@@ -235,7 +243,7 @@ assert.equal(await qty('A'),96);
 assert.equal(await first("select count(*)::int from wb_fbs_stock_operations where order_id=4"),0);
 await assert.rejects(first("select record_inventory_return('RET-00000000-0000-0000-0000-000000000001','A','C','','MAIN',2,null,'','restock')"),/Нет доступа/);
 await db.exec(`create or replace function auth.uid() returns uuid language sql as 'select ''11111111-1111-1111-1111-111111111111''::uuid';
-insert into employees values ('staff','Tester',true,'11111111-1111-1111-1111-111111111111','MAIN');`);
+insert into employees (id,name,active,auth_user_id,warehouse_id) values ('staff','Tester',true,'11111111-1111-1111-1111-111111111111','MAIN');`);
 const manualReturn=(id,mode)=>first("select record_inventory_return($1,'A','C','','MAIN',2,null,'',$2)",[id,mode]);
 const requestId='RET-00000000-0000-0000-0000-000000000001';
 assert.equal(await manualReturn(requestId,'defect'),true);

@@ -583,12 +583,15 @@ function updateDashFbsPanel(){
   if(panel) panel.outerHTML = renderDashFbsPanel();
 }
 async function loadDashFbsData(from, to, clientName, basis){
-  const rpc = basis==='shipped' ? 'get_fbs_shipments_stats' : 'get_fbs_orders_stats';
-  const [orders, revenue] = await Promise.all([
+  const shipped = basis==='shipped';
+  const rpc = shipped ? 'get_fbs_shipments_stats' : 'get_fbs_orders_stats';
+  const showRevenue = hasPermission('dds');
+  const [orders, accrualRevenue] = await Promise.all([
     sb.rpc(rpc, {p_date_from:from,p_date_to:to,p_client_name:clientName || null}),
-    hasPermission('dds') ? loadDashFbsRevenue(from, to, clientName) : null
+    showRevenue && !shipped ? loadDashFbsRevenue(from, to, clientName) : null
   ]);
   if(orders.error) console.error(orders.error);
+  const revenue = shipped && showRevenue ? (orders.data?.revenue ?? {error:true}) : accrualRevenue;
   return {orders:orders.error ? null : orders.data,revenue,from,to,clientName,basis};
 }
 async function downloadDashFbsExcel(){
@@ -654,11 +657,14 @@ async function loadDashFbsRevenue(from, to, clientName){
 }
 const FBS_WB_COLOR = '#A33FB0';
 const FBS_OZON_COLOR = '#1F6FEB';
-function renderDashFbsRevenue(revenue){
+function renderDashFbsRevenue(revenue, shipped){
   if(!revenue) return '';
-  const heading = '<div class="eyebrow" style="margin-bottom:8px">Выручка FBS · по дате начисления в ДДС</div>';
+  const heading = `<div class="eyebrow" style="margin-bottom:8px">Выручка FBS · ${shipped?'по дате отгрузки, МСК':'по дате начисления в ДДС'}</div>`;
   if(revenue.error) return `${heading}<div style="color:var(--ink-faint);font-size:13px;margin-bottom:14px">Не удалось загрузить выручку FBS</div>`;
   const rubles = amount => `${(amount/100).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`;
+  if(shipped) return `${heading}<div class="stat-row" style="margin-bottom:14px">
+    <div class="stat"><div class="val" style="color:${FBS_WB_COLOR}">${rubles(revenue.wb)}</div><div class="lbl">Начислено в ДДС за отгруженные заказы Wildberries</div></div>
+  </div>`;
   return `${heading}<div class="stat-row" style="margin-bottom:14px">
     <div class="stat"><div class="val" style="color:${FBS_WB_COLOR}">${rubles(revenue.wb)}</div><div class="lbl">Выручка Wildberries</div></div>
     <div class="stat"><div class="val" style="color:${FBS_OZON_COLOR}">${rubles(revenue.ozon)}</div><div class="lbl">Выручка Ozon</div></div>
@@ -716,7 +722,7 @@ function renderDashFbsPanel(){
       <div class="stat"><div class="val">${total.toLocaleString('ru-RU')}</div><div class="lbl">Всего заказов FBS</div></div>
       <div class="stat"><div class="val">${(total - canceled).toLocaleString('ru-RU')}</div><div class="lbl">Без отменённых</div></div>
     </div>` : `<div style="color:var(--ink-faint);font-size:13px">Не удалось загрузить заказы FBS</div>`}
-    ${renderDashFbsRevenue(dashboardFbs?.revenue)}
+    ${renderDashFbsRevenue(dashboardFbs?.revenue, shipped)}
     ${f ? `<div style="font-size:12px;color:var(--ink-faint);margin-bottom:6px"><span style="color:${FBS_WB_COLOR}">■</span> Wildberries${shipped?' · отгружено заказов в день':` &nbsp; <span style="color:${FBS_OZON_COLOR}">■</span> Ozon · заказов в день`}</div>
     ${renderFbsOrdersChart(f.byDay, 900, 190, !shipped)}` : ''}
   </div>`;
