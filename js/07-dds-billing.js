@@ -114,13 +114,19 @@ async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,desc
   toast(`${type==='income'?'Приход':'Расход'} добавлен: ${amount.toFixed(2)} ₽`);
   return entry;
 }
-async function updateDdsManualEntry(entry, changes){
-  if(!entry.id.startsWith(MANUAL_DDS_PREFIX) || (myWarehouseId() && entry.warehouseId!==myWarehouseId())) throw new Error('Операция недоступна для редактирования');
-  let query = sb.from('dds_entries').update(changes).eq('id',entry.id).eq('amount',entry.amount).eq('category',entry.category);
+async function writeDdsManualEntry(query, entry){
+  if(!hasPermission('dds') || !entry.id.startsWith(MANUAL_DDS_PREFIX) || (myWarehouseId() && entry.warehouseId!==myWarehouseId())){
+    throw new Error('Операция недоступна');
+  }
+  query = query.eq('id',entry.id).eq('amount',entry.amount).eq('category',entry.category).eq('date',entry.date);
+  query = entry.warehouseId==='MAIN' ? query.or('warehouse_id.eq.MAIN,warehouse_id.is.null') : query.eq('warehouse_id',entry.warehouseId);
   query = entry.description ? query.eq('description',entry.description) : query.or('description.is.null,description.eq.');
   const {data,error} = await query.select('id').maybeSingle();
   if(error) throw error;
   if(!data) throw new Error('Операция изменилась. Закройте окно и обновите таблицу');
+}
+async function updateDdsManualEntry(entry, changes){
+  await writeDdsManualEntry(sb.from('dds_entries').update(changes),entry);
   const updated = {...entry,...changes};
   const index = ddsEntries.findIndex(row=>row.id===entry.id);
   if(index>=0) ddsEntries[index] = updated;
@@ -609,7 +615,8 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
     ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
-      ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>` : ''}</li>`).join('')}</ul>` : ''}
+      ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>
+      <button type="button" class="btn btn-ghost" style="color:var(--warn)" onclick="confirmDeleteDdsMonthEntry(${rowIndex},${dayIndex},${i})">Удалить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
       ${editing || row.canAdd ? `<div class="dds-month-fields">
         ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}</select></label>`}
@@ -665,5 +672,65 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   };
 }
 
+function confirmDeleteDdsMonthEntry(rowIndex,dayIndex,entryIndex){
+  const report = ddsMonthReport;
+  const entry = report?.rows[rowIndex]?.entries[dayIndex]?.[entryIndex];
+  if(!entry?.id.startsWith(MANUAL_DDS_PREFIX) || !hasPermission('dds')) return;
+  const dialog = document.getElementById('ddsMonthDeleteDialog');
+  const prompt = document.getElementById('ddsMonthDeletePrompt');
+  const message = document.getElementById('ddsMonthDeleteError');
+  const cancel = document.getElementById('ddsMonthDeleteCancel');
+  const confirm = document.getElementById('ddsMonthDeleteConfirm');
+  document.getElementById('ddsMonthDeleteEntry').textContent = [entry.date.split('-').reverse().join('.'),
+    entry.clientName, entry.category, ddsMonthAmount.format(entry.amount)+' ₽', entry.description].filter(Boolean).join(' · ');
+  prompt.textContent = 'Шаг 1 из 2. Продолжить удаление этой операции?';
+  message.hidden = true;
+  confirm.textContent = 'Продолжить';
+  confirm.onclick = ()=>{
+    prompt.textContent = 'Шаг 2 из 2. Подтвердите окончательное удаление.';
+    confirm.textContent = 'Удалить окончательно';
+    cancel.focus();
+    confirm.onclick = async event=>{
+      if(event.detail>1) return;
+      confirm.disabled = cancel.disabled = true;
+      dialog.oncancel = event=>event.preventDefault();
+      message.hidden = true;
+      try{
+        await writeDdsManualEntry(sb.from('dds_entries').delete(),entry);
+        ddsEntries = ddsEntries.filter(row=>row.id!==entry.id);
+        if(ddsMonthReport) ddsMonthReport.entries = ddsMonthReport.entries.filter(row=>row.id!==entry.id);
+        dialog.close();
+        document.getElementById('ddsMonthCellDialog').close();
+        renderDdsTable();
+        renderDdsMonthGrid();
+        toast('Операция удалена');
+      }catch(error){
+        message.textContent = error.message || 'Не удалось удалить операцию.';
+        message.hidden = false;
+      }finally{
+        confirm.disabled = cancel.disabled = false;
+        dialog.oncancel = null;
+      }
+    };
+  };
+  dialog.showModal();
+}
+
 document.getElementById('ddsMonth').addEventListener('change', loadDdsMonth);
 document.getElementById('ddsMonthGroup').addEventListener('change', renderDdsMonthGrid);
+
+const ddsMonthGridElement = document.getElementById('ddsMonthGrid');
+function highlightDdsMonthDate(column){
+  const table = ddsMonthGridElement.querySelector('.dds-month-grid');
+  if(!table || table.dataset.highlightColumn===String(column)) return;
+  table.dataset.highlightColumn = String(column);
+  table.querySelectorAll('.dds-month-date-highlight').forEach(cell=>cell.classList.remove('dds-month-date-highlight'));
+  if(column>0 && column<=ddsMonthReport.days){
+    table.querySelectorAll(`tr > :nth-child(${column+1})`).forEach(cell=>cell.classList.add('dds-month-date-highlight'));
+  }
+}
+ddsMonthGridElement.addEventListener('pointerover',event=>{
+  if(event.pointerType==='touch') return;
+  highlightDdsMonthDate(event.target.closest('td,th')?.cellIndex ?? -1);
+});
+ddsMonthGridElement.addEventListener('pointerleave',()=>highlightDdsMonthDate(-1));
