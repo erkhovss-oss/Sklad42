@@ -403,7 +403,7 @@ document.getElementById('ddsFilterType').addEventListener('change', renderDdsTab
 let ddsMonthReport = null;
 let ddsMonthRequest = 0;
 const ddsMonthAmount = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
-const ddsMonthPercent = new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
+const ddsMonthPercent = new Intl.NumberFormat('ru-RU',{style:'percent',minimumFractionDigits:2,maximumFractionDigits:2});
 
 function setDdsView(view){
   const showMonth = view==='month';
