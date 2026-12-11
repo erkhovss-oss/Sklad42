@@ -1017,11 +1017,11 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
     return `${dateHeading}
       <div class="panel" style="margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:10px">
-          ${!isDelivered ? `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px">
+          ${!isDelivered ? `<label style="display:flex;align-items:center;justify-content:center;min-width:24px;min-height:28px;cursor:pointer">
             <input type="checkbox" aria-label="Выбрать все заказы поставки ${escapeHtml(g.supplyId || g.clientName)}"
               data-order-ids="${escapeHtml(JSON.stringify(g.orders.map(o=>o.orderId)))}" ${selectedCount===g.orders.length?'checked':''}
               ${selectedCount>0 && selectedCount<g.orders.length?'data-fbs-mixed':''}
-              onchange="toggleFbsSupplySelected(this.checked, JSON.parse(this.dataset.orderIds))"> Все заказы
+              onchange="toggleFbsSupplySelected(this.checked, JSON.parse(this.dataset.orderIds))">
           </label>` : ''}
           <div style="cursor:pointer;flex:1" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">
             <div style="font-weight:600;font-size:14px">${g.supplyId ? 'Поставка ' + escapeHtml(g.supplyId) : 'Без номера поставки'}${!clientId?` · ${escapeHtml(g.clientName)}`:''}</div>
