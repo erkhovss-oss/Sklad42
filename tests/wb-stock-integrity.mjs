@@ -150,6 +150,8 @@ create table warehouses(id text primary key,name text);
 create table movement_log(sku text,name text,delta int,type text,client_name text,size text,employee_id text,employee_name text);
 create table returns(id text primary key,sku text,name text,size text,client_name text,warehouse_id text,qty int,order_id text,reason text,resolution text,employee_id text,employee_name text);
 create table wb_orders(order_id bigint primary key,client_id text,client_name text,barcode text,article text,supplier_status text,wb_status text,kiz_status text);
+alter table wb_orders add column wb_supply_id text;
+create table wb_supplies(id text primary key, client_id text, closed_at timestamptz);
 create table wb_fbs_stock_operations(order_id bigint primary key,client_id text,state text,items jsonb,updated_at timestamptz default now());
 create table kit_components(kit_sku text,kit_size text,kit_client_name text,kit_warehouse_id text,component_sku text,component_size text,qty_needed numeric);
 create table ozon_orders(article text,client_name text,status text,qty int);
@@ -164,6 +166,22 @@ insert into ozon_orders values ('A','C','awaiting_packaging',1);
 `);
 for(const f of fs.readdirSync('supabase/migrations').sort()) await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));
 const first=async (q,args)=>Object.values((await db.query(q,args)).rows[0])[0];
+await db.exec(`
+  insert into wb_supplies values ('before','c','2026-12-10 20:59Z'), ('late','c','2026-12-10 21:00Z'),
+    ('other','b','2026-12-11 20:59Z'), ('next','c','2026-12-11 21:00Z'), ('open','c',null);
+  insert into wb_orders (order_id,client_id,client_name,supplier_status,wb_supply_id) values
+    (10001,'c','C','complete','before'),(10002,'c','C','complete','late'),
+    (10003,'b','B','complete','other'),(10004,'c','C','complete','next'),
+    (10005,'c','C','complete','open'),(10006,'c','C','cancel','late'),
+    (10007,'c','C','confirm','late'),(10008,'c','C','complete','other');
+`);
+const shipmentStats=client=>first("select get_fbs_shipments_stats('2026-12-11','2026-12-11',$1)",[client]);
+assert.deepEqual(await shipmentStats(null),{wb:{total:2},byDay:[{d:'2026-12-11',wb:2,ozon:0}]});
+assert.deepEqual(await shipmentStats('C'),{wb:{total:1},byDay:[{d:'2026-12-11',wb:1,ozon:0}]});
+assert.equal((await shipmentStats('unknown')).wb.total,0);
+assert.equal(await first("select has_function_privilege('anon','public.get_fbs_shipments_stats(date,date,text)','execute')"),false);
+assert.equal(await first("select has_function_privilege('authenticated','public.get_fbs_shipments_stats(date,date,text)','execute')"),true);
+await db.exec("delete from wb_orders where order_id between 10001 and 10008; truncate wb_supplies;");
 const firstCooldown = await first("select record_wb_order_rate_limit('c',60)");
 assert.deepEqual(await first("select record_wb_order_rate_limit('c',10)"),firstCooldown);
 assert.equal(await first("select count(*)::int from wb_order_rate_limits where client_id='other'"),0);
