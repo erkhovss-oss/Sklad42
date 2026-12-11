@@ -405,6 +405,7 @@ document.getElementById('ddsFilterType').addEventListener('change', renderDdsTab
 
 let ddsMonthReport = null;
 let ddsMonthRequest = 0;
+const expandedDdsMonthClients = new Set();
 const ddsMonthAmount = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const ddsMonthPercent = new Intl.NumberFormat('ru-RU',{style:'percent',minimumFractionDigits:2,maximumFractionDigits:2});
 
@@ -466,7 +467,7 @@ function ddsMonthRows(entries, byClient, days){
   const namesById = new Map(clients.map(client=>[client.id,client.name]));
   const groups = {income:new Map(),expense:new Map()};
   const addRow = (type,key,label,clientId,category,canAdd=true)=>{
-    const row = {type,label,clientId,category,canAdd,amounts:Array(days).fill(0),entries:Array.from({length:days},()=>[])};
+    const row = {type,label,clientId,category,canAdd,byClient,amounts:Array(days).fill(0),entries:Array.from({length:days},()=>[])};
     groups[type].set(key,row);
     return row;
   };
@@ -494,6 +495,16 @@ function ddsMonthRows(entries, byClient, days){
   return groups;
 }
 
+function toggleDdsMonthClient(button){
+  const key = button.dataset.clientKey;
+  if(expandedDdsMonthClients.has(key)) expandedDdsMonthClients.delete(key);
+  else expandedDdsMonthClients.add(key);
+  renderDdsMonthGrid();
+  document.querySelectorAll('#ddsMonthGrid [data-client-key]').forEach(control=>{
+    if(control.dataset.clientKey===key) control.focus({preventScroll:true});
+  });
+}
+
 function renderDdsMonthGrid(){
   const report = ddsMonthReport;
   if(!report) return;
@@ -502,10 +513,10 @@ function renderDdsMonthGrid(){
   const scrollLeft = grid.querySelector('.dds-month-scroll')?.scrollLeft || 0;
   const scrollTop = grid.querySelector('.dds-month-scroll')?.scrollTop || 0;
   const byClient = document.getElementById('ddsMonthGroup').value==='client';
-  const groups = ddsMonthRows(entries,byClient,days);
-  const incomeRows = [...groups.income.values()];
-  const expenseRows = [...groups.expense.values()];
-  report.rows = [...incomeRows,...expenseRows];
+  const categories = ddsMonthRows(entries,false,days);
+  const incomeRows = [...categories.income.values()];
+  const expenseRows = [...categories.expense.values()];
+  report.rows = [];
   const sum = amounts=>amounts.reduce((total,amount)=>total+amount,0);
   const totals = rows=>Array.from({length:days},(_,i)=>sum(rows.map(row=>row.amounts[i])));
   const income = totals(incomeRows);
@@ -517,16 +528,36 @@ function renderDdsMonthGrid(){
     return `<td><b>${money(total)}</b></td><td>${incomeTotal ? ddsMonthPercent.format(total/incomeTotal) : '—'}</td>`;
   };
   const summary = (label,amounts,kind)=>`<tr class="dds-month-${kind}"><th scope="row">${label}</th>${amounts.map(amount=>`<td><b>${money(amount)}</b></td>`).join('')}${endCells(amounts)}</tr>`;
-  const detail = (row,index)=>`<tr><th scope="row">${escapeHtml(row.label)}</th>
+  const detail = (row,childLabel='')=>{
+    const index = report.rows.push(row)-1;
+    return `<tr${childLabel?' class="dds-month-client-detail"':''}><th scope="row">${escapeHtml(childLabel || row.label)}</th>
     ${row.amounts.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" onclick="openDdsMonthCell(${index},${i})"
       aria-label="${escapeHtml((row.type==='income'?'Приход':'Расход')+' · '+row.label+' · '+(i+1)+'.'+month.slice(5)+' · '+(amount?money(amount)+' ₽':'нет суммы'))}">${money(amount)}</button></td>`).join('')}${endCells(row.amounts)}</tr>`;
+  };
+  const clientRows = ()=>{
+    const groups = ddsMonthRows(entries,true,days);
+    return [...new Set([...groups.income.keys(),...groups.expense.keys()])].map(key=>{
+      const received = groups.income.get(key);
+      const spent = groups.expense.get(key);
+      const client = received || spent;
+      const expanded = expandedDdsMonthClients.has(key);
+      const net = income.map((_,i)=>(received?.amounts[i]||0)-(spent?.amounts[i]||0));
+      const header = `<button type="button" class="dds-month-client-toggle" data-client-key="${escapeHtml(key)}"
+        aria-expanded="${expanded}" onclick="toggleDdsMonthClient(this)"><span aria-hidden="true">${expanded?'▾':'▸'}</span>${escapeHtml(client.label)}</button>`;
+      return summary(header,net,'client') + (expanded
+        ? [['income',received,'Приход'],['expense',spent,'Расход']].map(([type,row,childLabel])=>
+            detail(row || {...client,type,amounts:income.map(()=>0),entries:income.map(()=>[])},childLabel)).join('')
+        : '');
+    }).join('');
+  };
   grid.innerHTML = `<div class="panel dds-month-scroll" tabindex="0" role="region" aria-label="ДДС по дням за ${month}">
     <table class="dds-month-grid" aria-label="Операции за месяц в рублях">
       <thead><tr><th scope="col">${byClient?'Клиент':'Категория'}</th>${income.map((_,i)=>`<th scope="col">${String(i+1).padStart(2,'0')}.${month.slice(5)}</th>`).join('')}<th scope="col">За месяц, ₽</th><th scope="col">Доля от прихода</th></tr></thead>
       <tbody>
         ${summary('Баланс',income.map((amount,i)=>amount-expense[i]),'balance')}
-        ${summary('Приход',income,'income')}${incomeRows.map(detail).join('')}
-        ${summary('Расход',expense,'expense')}${expenseRows.map((row,i)=>detail(row,incomeRows.length+i)).join('')}
+        ${summary('Приход',income,'income')}
+        ${byClient ? clientRows() : incomeRows.map(row=>detail(row)).join('')}
+        ${summary('Расходы',expense,'expense')}${expenseRows.map(row=>detail(row)).join('')}
       </tbody>
     </table>
   </div>`;
@@ -551,7 +582,7 @@ function openDdsMonthCell(rowIndex,dayIndex){
     <form>
       ${row.canAdd ? `<div class="dds-month-fields">
         ${row.category ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('')}</select></label>`}
-        ${document.getElementById('ddsMonthGroup').value==='category' ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
+        ${!row.byClient ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
         ${!warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
         <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" required autofocus></label>
         <label>Комментарий<input class="search" name="description"></label>
