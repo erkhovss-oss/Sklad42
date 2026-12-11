@@ -556,7 +556,7 @@ function renderDdsMonthGrid(){
   const summary = (label,amounts,kind)=>`<tr class="dds-month-${kind}"><th scope="row">${label}</th>${amounts.map(amount=>`<td><b>${money(amount)}</b></td>`).join('')}${endCells(amounts)}</tr>`;
   const detail = (row,childLabel='')=>{
     const index = report.rows.push(row)-1;
-    return `<tr${childLabel?' class="dds-month-client-detail"':''}><th scope="row">${escapeHtml(childLabel || row.label)}</th>
+    return `<tr class="dds-month-detail-${row.type}${childLabel?' dds-month-client-detail':''}"><th scope="row">${escapeHtml(childLabel || row.label)}</th>
     ${row.amounts.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" onclick="openDdsMonthCell(${index},${i})"
       aria-label="${escapeHtml((row.type==='income'?'Приход':'Расход')+' · '+row.label+' · '+(i+1)+'.'+month.slice(5)+' · '+(amount?money(amount)+' ₽':'нет суммы'))}">${money(amount)}</button></td>`).join('')}${endCells(row.amounts)}</tr>`;
   };
