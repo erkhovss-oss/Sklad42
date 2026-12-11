@@ -143,12 +143,13 @@
   }
   .nav-item{
     display:flex;
-    align-items:center;
+    align-items:flex-start;
     gap:10px;
     padding:11px 12px;
     border-radius:8px;
     font-family:'Barlow Condensed',sans-serif;
     font-size:16px;
+    line-height:1.2;
     font-weight:600;
     letter-spacing:0.02em;
     text-transform:uppercase;
@@ -158,20 +159,26 @@
     position:relative;
     transition:color .15s ease, background .15s ease, border-color .15s ease;
   }
-  .nav-item .num{
-    font-family:'IBM Plex Mono',monospace;
-    font-size:11px;
-    color:#68625A;
+  .nav-icon{
+    flex:0 0 16px;
     width:16px;
-    text-transform:none;
+    height:16px;
+    margin-top:1.5px;
+    color:#a59e90;
+    fill:none;
+    stroke:currentColor;
+    stroke-width:1.7;
+    stroke-linecap:round;
+    stroke-linejoin:round;
   }
+  .nav-label{min-width:0;overflow-wrap:anywhere;}
   .nav-item:hover{color:#fff;}
   .nav-item.active{
     background:#28251F;
     color:#fff;
     border-color:#3A362D;
   }
-  .nav-item.active .num{color:var(--accent);}
+  .nav-item.active .nav-icon{color:var(--accent);}
   .nav-item .badge{
     margin-left:auto;
     background:var(--accent);
@@ -624,6 +631,27 @@
 </div>
 
 <div class="app" id="appRoot" style="display:none">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="nav-icon-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 16v-4m5 4V8m5 8V5"/></symbol>
+    <symbol id="nav-icon-box" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7.5 5l9 4"/></symbol>
+    <symbol id="nav-icon-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3.5v3m9-3v3m-13 3h17m-12 5h2m3 0h2"/></symbol>
+    <symbol id="nav-icon-barcode" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M8 9v6m4-6v6m4-6v6"/></symbol>
+    <symbol id="nav-icon-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m5 9v-2a4 4 0 0 0-3-3.9"/></symbol>
+    <symbol id="nav-icon-storage" viewBox="0 0 24 24"><path d="M4 4v16M20 4v16M4 12h16M4 20h16M7 6h4v6H7zm6 9h4v5h-4z"/></symbol>
+    <symbol id="nav-icon-truck" viewBox="0 0 24 24"><path d="M3 16V6h11v10m0-7h4l3 4v3h-2m-5 0H9m-4 0H3"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+    <symbol id="nav-icon-clipboard" viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v13h16V7a2 2 0 0 0-2-2h-3M8 11h8m-8 4h8"/><rect x="9" y="3" width="6" height="4" rx="1"/></symbol>
+    <symbol id="nav-icon-warehouse" viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v10H3V10zm5 10v-8h8v8m-8-4h8"/></symbol>
+    <symbol id="nav-icon-bag" viewBox="0 0 24 24"><path d="M5 8h14l2 12H3L5 8zm4 0V6a3 3 0 1 1 6 0v2"/></symbol>
+    <symbol id="nav-icon-wallet" viewBox="0 0 24 24"><path d="M20 8H5a2 2 0 0 1 0-4h12a3 3 0 0 1 3 3v1zM3 6v12a2 2 0 0 0 2 2h15V8m0 4h-5v4h5"/></symbol>
+    <symbol id="nav-icon-checklist" viewBox="0 0 24 24"><path d="m4 7 1.5 1.5L8 6m-4 7 1.5 1.5L8 12m-4 7 1.5 1.5L8 18m4-11h8m-8 6h8m-8 6h8"/></symbol>
+    <symbol id="nav-icon-layers" viewBox="0 0 24 24"><path d="m12 4 8 4-8 4-8-4 8-4zm8 8-8 4-8-4m16 4-8 4-8-4"/></symbol>
+    <symbol id="nav-icon-return" viewBox="0 0 24 24"><path d="M9 6 4 11l5 5m-5-5h10a5 5 0 0 1 5 5v3"/></symbol>
+    <symbol id="nav-icon-book" viewBox="0 0 24 24"><path d="M12 6v14m0-14c-2-2-5-3-9-2v14c4-1 7 0 9 2 2-2 5-3 9-2V4c-4-1-7 0-9 2z"/></symbol>
+    <symbol id="nav-icon-badge" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M5.5 16v-1a2.5 2.5 0 0 1 2.5-2.5h2a2.5 2.5 0 0 1 2.5 2.5v1m2.5-6h3m-3 4h3"/></symbol>
+    <symbol id="nav-icon-copy" viewBox="0 0 24 24"><path d="M8 15H4V4h11v4"/><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M12 12v4m4-4v4"/></symbol>
+    <symbol id="nav-icon-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .6-1.5 1.2-1.5 2m0 3h.01"/></symbol>
+    <symbol id="nav-icon-printer" viewBox="0 0 24 24"><path d="M7 8V4h10v4M7 17H4V8h16v9h-3m-10-4h10v7H7zm10-2h.01"/></symbol>
+  </svg>
   <div class="mobile-topbar" id="mobileTopbar">
     <button class="hamburger-btn" onclick="toggleMobileSidebar()">☰</button>
     <div class="logo" style="padding:0"><b>ТелеПак</b><span>WMS</span></div>
@@ -633,24 +661,24 @@
     <div class="logo"><b>ТелеПак</b><span>WMS</span></div>
     <div class="nav-group-label">Склад</div>
     <button type="button" class="sidebar-menu-button" id="staffMenuButton" hidden onclick="openStaffMenuSettings()">Настроить меню</button>
-    <div class="nav-item" data-tab="dashboard" style="padding-left:26px"><span class="num">00</span>Дашборд</div>
-    <div class="nav-item active" data-tab="inventory" style="padding-left:26px"><span class="num">01</span>Остатки</div>
-    <div class="nav-item" data-tab="portal-supplies" style="display:none"><span class="num">02</span>Плановые поставки</div>
-    <div class="nav-item" data-tab="portal-kiz" style="display:none"><span class="num">03</span>КИЗ</div>
-    <div class="nav-item" data-tab="clients"><span class="num">02</span>Клиенты</div>
-    <div class="nav-item" data-tab="storage"><span class="num">03</span>Хранение</div>
-    <div class="nav-item" data-tab="supplies"><span class="num">04</span>Плановые поставки</div>
-    <div class="nav-item" data-tab="outbound"><span class="num">05</span>Поставка на склад</div>
-    <div class="nav-item" data-tab="fbs"><span class="num">06</span>Заказы FBS</div>
-    <div class="nav-item" data-tab="fbo" style="display:none"><span class="num">◆</span>Поставки ФБО WB</div>
-    <div class="nav-item" data-tab="ozon"><span class="num">07</span>Заказы Ozon</div>
-    <div class="nav-item" data-tab="dds"><span class="num">07</span>ДДС</div>
-    <div class="nav-item" data-tab="stocktake"><span class="num">08</span>Инвентаризация</div>
-    <div class="nav-item" data-tab="warehouses"><span class="num">09</span>Склады</div>
-    <div class="nav-item" data-tab="consumables"><span class="num">10</span>Расходники</div>
-    <div class="nav-item" data-tab="returns"><span class="num">11</span>Возвраты</div>
-    <div class="nav-item" data-tab="journal"><span class="num">12</span>Журнал</div>
-    <div class="nav-item" data-tab="employees"><span class="num">13</span>Сотрудники</div>
+    <div class="nav-item" data-tab="dashboard"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-chart"></use></svg><span class="nav-label">Дашборд</span></div>
+    <div class="nav-item active" data-tab="inventory"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Остатки</span></div>
+    <div class="nav-item" data-tab="portal-supplies" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Плановые поставки</span></div>
+    <div class="nav-item" data-tab="portal-kiz" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-barcode"></use></svg><span class="nav-label">КИЗ</span></div>
+    <div class="nav-item" data-tab="clients"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-users"></use></svg><span class="nav-label">Клиенты</span></div>
+    <div class="nav-item" data-tab="storage"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-storage"></use></svg><span class="nav-label">Хранение</span></div>
+    <div class="nav-item" data-tab="supplies"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Плановые поставки</span></div>
+    <div class="nav-item" data-tab="outbound"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-truck"></use></svg><span class="nav-label">Поставка на склад</span></div>
+    <div class="nav-item" data-tab="fbs"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-clipboard"></use></svg><span class="nav-label">Заказы FBS</span></div>
+    <div class="nav-item" data-tab="fbo" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Поставки ФБО WB</span></div>
+    <div class="nav-item" data-tab="ozon"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-bag"></use></svg><span class="nav-label">Заказы Ozon</span></div>
+    <div class="nav-item" data-tab="dds"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-wallet"></use></svg><span class="nav-label">ДДС</span></div>
+    <div class="nav-item" data-tab="stocktake"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-checklist"></use></svg><span class="nav-label">Инвентаризация</span></div>
+    <div class="nav-item" data-tab="warehouses"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Склады</span></div>
+    <div class="nav-item" data-tab="consumables"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-layers"></use></svg><span class="nav-label">Расходники</span></div>
+    <div class="nav-item" data-tab="returns"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-return"></use></svg><span class="nav-label">Возвраты</span></div>
+    <div class="nav-item" data-tab="journal"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-book"></use></svg><span class="nav-label">Журнал</span></div>
+    <div class="nav-item" data-tab="employees"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-badge"></use></svg><span class="nav-label">Сотрудники</span></div>
     <div class="sidebar-foot" id="sidebarFoot">ТелеПак · WMS</div>
   </div>
 
@@ -1237,7 +1265,7 @@
 <script src="js/07-dds-billing.js?v=20261211-dds-delete-and-date-highlight"></script>
 <script src="js/08-warehouses-consumables.js?v=20261122c"></script>
 <script src="js/09-returns-journal.js?v=20261127-wb-stock-integrity"></script>
-<script src="js/10-kits-company-settings.js?v=20261206-kit-component-search"></script>
+<script src="js/10-kits-company-settings.js?v=20261211-sidebar-icons"></script>
 <script src="js/11-stocktake.js?v=20261122c"></script>
 <script src="js/12-supplies.js?v=20261204-excel-variants"></script>
 <script src="js/13-employees-auth.js?v=20261211-personal-sidebar"></script>
@@ -1247,7 +1275,7 @@
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261210-ozon-product-scan"></script>
 <script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
-<script src="js/21-staff-menu.js?v=20261211-sidebar-drag"></script>
+<script src="js/21-staff-menu.js?v=20261211-sidebar-icons"></script>
 <script src="js/15-init.js?v=20261211-personal-sidebar"></script>
 </body>
 </html>

@@ -175,7 +175,7 @@ function packInjectDom(){
   if(nav){
     const el = document.createElement('div');
     el.className = 'nav-item'; el.dataset.tab = 'packing';
-    el.innerHTML = '<span class="num">★</span>Задания на упаковку';
+    el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Задания на упаковку</span>';
     el.addEventListener('click', ()=>{ switchTab('packing'); closeMobileSidebar(); });
     nav.after(el);
   }
@@ -183,7 +183,7 @@ function packInjectDom(){
   if(navK){
     const el = document.createElement('div');
     el.className = 'nav-item'; el.dataset.tab = 'portal-pack'; el.style.display = 'none';
-    el.innerHTML = '<span class="num">04</span>Задания на упаковку';
+    el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Задания на упаковку</span>';
     el.addEventListener('click', ()=>{ switchTab('portal-pack'); closeMobileSidebar(); });
     navK.after(el);
   }
@@ -630,7 +630,7 @@ function kizDupInjectDom(){
   if(navAfter){
     const el = document.createElement('div');
     el.className = 'nav-item'; el.dataset.tab = 'kizdup';
-    el.innerHTML = '<span class="num">▦</span>Дубль КИЗ';
+    el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-copy"></use></svg><span class="nav-label">Дубль КИЗ</span>';
     el.addEventListener('click', ()=>{ switchTab('kizdup'); closeMobileSidebar(); });
     navAfter.after(el);
   }
@@ -870,7 +870,7 @@ function helpInjectDom(){
   if(navAfter){
     const el = document.createElement('div');
     el.className = 'nav-item'; el.dataset.tab = 'help';
-    el.innerHTML = '<span class="num">?</span>Справочник';
+    el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-help"></use></svg><span class="nav-label">Справочник</span>';
     el.addEventListener('click', ()=>{ switchTab('help'); closeMobileSidebar(); });
     navAfter.after(el);
   }
@@ -902,7 +902,7 @@ function prSettingsInjectDom(){
   if(navAfter){
     const el = document.createElement('div');
     el.className = 'nav-item'; el.dataset.tab = 'prsettings';
-    el.innerHTML = '<span class="num">⚙</span>Настройки печати';
+    el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-printer"></use></svg><span class="nav-label">Настройки печати</span>';
     el.addEventListener('click', ()=>{ switchTab('prsettings'); closeMobileSidebar(); });
     navAfter.after(el);
   }

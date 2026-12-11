@@ -40,10 +40,9 @@ function applyStaffMenu(){
 
 function buildStaffMenuDraft(order, hidden){
   return staffMenuItems(order).filter(item=>hasPermission(item.dataset.tab)).map(item=>{
-    const label = item.cloneNode(true);
-    label.querySelectorAll('.num,.badge').forEach(element=>element.remove());
+    const label = item.querySelector('.nav-label').textContent.trim();
     const tab = item.dataset.tab;
-    return {tab,label:label.textContent.trim(),visible:!hidden.includes(tab)};
+    return {tab,label,visible:!hidden.includes(tab)};
   });
 }
 
