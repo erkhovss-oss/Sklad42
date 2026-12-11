@@ -197,7 +197,9 @@
   .sidebar-menu-list{margin:12px 0;padding:0;list-style:none;overflow:auto;max-height:50vh;}
   .sidebar-menu-list li{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line);}
   .sidebar-menu-list label{display:flex;flex:1;align-items:center;gap:8px;font-size:13px;cursor:pointer;}
-  .sidebar-menu-list button{min-width:36px;padding:6px;justify-content:center;}
+  .sidebar-menu-list .sidebar-menu-handle{min-width:40px;min-height:36px;padding:4px 8px;justify-content:center;font-size:19px;cursor:grab;touch-action:none;user-select:none;}
+  .sidebar-menu-list .sidebar-menu-dragging{background:var(--bg);}
+  .sidebar-menu-dragging .sidebar-menu-handle{cursor:grabbing;}
   .sidebar-menu-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;}
 
   /* Main */
@@ -1216,7 +1218,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 <dialog id="staffMenuDialog" class="sidebar-menu-dialog" aria-labelledby="staffMenuTitle">
   <h2 id="staffMenuTitle">Настройка меню</h2>
-  <p>Стрелки меняют порядок, галочки управляют видимостью разделов.</p>
+  <p id="staffMenuInstructions">Перетаскивайте пункты за ручку. С клавиатуры используйте ↑ и ↓. Галочки управляют видимостью.</p>
   <ol class="sidebar-menu-list" id="staffMenuList"></ol>
   <p id="staffMenuError" role="alert" hidden></p>
   <div class="sidebar-menu-actions">
@@ -1245,7 +1247,7 @@
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261210-ozon-product-scan"></script>
 <script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
-<script src="js/21-staff-menu.js?v=20261211-personal-sidebar"></script>
+<script src="js/21-staff-menu.js?v=20261211-sidebar-drag"></script>
 <script src="js/15-init.js?v=20261211-personal-sidebar"></script>
 </body>
 </html>
