@@ -19,7 +19,8 @@ function enterApp(emp){
     <button class="btn btn-ghost" style="width:100%;justify-content:center;padding:6px" onclick="logout()">Выйти</button>
   `;
 }
-async function resolveCurrentEmployeeAndEnter(){
+async function resolveCurrentEmployeeAndEnter(sessionUser){
+  const menuUser = sb.auth.getUser().then(({data,error})=>error ? sessionUser : data.user).catch(()=>sessionUser);
   let { data: emp, error } = await sb.rpc('current_employee');
   // Временный сбой связи или сервера (плохой интернет, телефон): пробуем ещё раз и сессию НЕ сбрасываем.
   // Раньше любая такая ошибка вызывала выход из аккаунта, и приходилось входить заново.
@@ -52,6 +53,8 @@ async function resolveCurrentEmployeeAndEnter(){
   if(idx>=0) employees[idx] = {...employees[idx], ...mapped}; else employees.push(mapped);
   // Сначала роли: иначе при входе на секунду видны все разделы и роль «—», пока грузятся остальные данные
   try{ await loadRoles(); }catch(e){ console.error(e); }
+  if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+  setStaffMenuAccount(await menuUser);
   enterApp(mapped);
   applyNavPermissions();
   await loadStaffData();
@@ -70,7 +73,7 @@ async function attemptLogin(){
     return;
   }
   if(btn){ btn.disabled = true; btn.textContent = 'Вход…'; }
-  const { error } = await sb.auth.signInWithPassword({ email, password });
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
   if(btn){ btn.disabled = false; btn.textContent = 'Войти'; }
   if(error){
     console.error('signInWithPassword:', error);
@@ -82,10 +85,15 @@ async function attemptLogin(){
     errorEl.style.display = 'block';
     return;
   }
-  await resolveCurrentEmployeeAndEnter();
+  await resolveCurrentEmployeeAndEnter(data.user);
 }
 async function logout(){
   currentUser = null;
+  setStaffMenuAccount(null);
+  closeMobileSidebar();
+  document.querySelectorAll('.nav-item[data-tab],.section').forEach(element=>{
+    element.classList.toggle('active',element.dataset.tab==='inventory' || element.id==='tab-inventory');
+  });
   stopRealtime();
   try{ await sb.auth.signOut(); }catch(e){}
   document.getElementById('appRoot').style.display = 'none';
