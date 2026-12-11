@@ -60,23 +60,29 @@ function renderStaffMenuDraft(){
   const top = list.scrollTop;
   list.innerHTML = staffMenuDraft.map((item,i)=>`<li>
     <label><input type="checkbox" ${item.visible?'checked':''} onchange="staffMenuDraft[${i}].visible=this.checked"> ${escapeHtml(item.label)}</label>
-    <button class="btn btn-ghost" type="button" aria-label="Выше: ${escapeHtml(item.label)}" onclick="moveStaffMenuItem(${i},-1)" ${i===0?'disabled':''}>↑</button>
-    <button class="btn btn-ghost" type="button" aria-label="Ниже: ${escapeHtml(item.label)}" onclick="moveStaffMenuItem(${i},1)" ${i===staffMenuDraft.length-1?'disabled':''}>↓</button>
+    <button class="btn btn-ghost sidebar-menu-handle" type="button" aria-label="Переместить: ${escapeHtml(item.label)}" aria-describedby="staffMenuInstructions" onkeydown="moveStaffMenuWithKeyboard(event,${i})"><span aria-hidden="true">⠿</span></button>
   </li>`).join('');
   list.scrollTop = top;
 }
 
-function moveStaffMenuItem(index,direction){
+function moveStaffMenuWithKeyboard(event,index){
+  const direction = {ArrowUp:-1,ArrowDown:1}[event.key];
+  if(!direction || staffMenuDrag) return;
+  event.preventDefault();
   const next = index+direction;
   if(next<0 || next>=staffMenuDraft.length) return;
-  [staffMenuDraft[index],staffMenuDraft[next]] = [staffMenuDraft[next],staffMenuDraft[index]];
+  moveStaffMenuItem(index,next);
+  staffMenuList.children[next].querySelector('.sidebar-menu-handle').focus();
+}
+
+function moveStaffMenuItem(from,to){
+  const [item] = staffMenuDraft.splice(from,1);
+  staffMenuDraft.splice(to,0,item);
   renderStaffMenuDraft();
-  const buttons = [...document.getElementById('staffMenuList').children[next].querySelectorAll('button:not(:disabled)')];
-  const button = buttons.length===2 ? buttons[direction<0?0:1] : buttons[0];
-  button?.focus({preventScroll:true});
 }
 
 function resetStaffMenuDraft(){
+  if(staffMenuDrag) return;
   staffMenuDraft = buildStaffMenuDraft([],[]);
   document.getElementById('staffMenuError').hidden = true;
   renderStaffMenuDraft();
@@ -84,7 +90,7 @@ function resetStaffMenuDraft(){
 
 async function saveStaffMenuSettings(){
   const accountId = staffMenuAccountId;
-  if(!currentUser || !accountId) return;
+  if(!currentUser || !accountId || staffMenuDrag) return;
   const dialog = document.getElementById('staffMenuDialog');
   const message = document.getElementById('staffMenuError');
   message.hidden = true;
@@ -119,3 +125,65 @@ async function saveStaffMenuSettings(){
     enabled.forEach(control=>{ control.disabled = false; });
   }
 }
+
+const staffMenuList = document.getElementById('staffMenuList');
+let staffMenuDrag = null;
+
+function placeStaffMenuRow(){
+  const {row,y} = staffMenuDrag;
+  const before = [...staffMenuList.children].find(candidate=>{
+    const rect = candidate.getBoundingClientRect();
+    return candidate!==row && y<rect.top+rect.height/2;
+  }) || null;
+  if(row.nextElementSibling!==before) staffMenuList.insertBefore(row,before);
+}
+
+function scrollStaffMenuWhileDragging(){
+  const {y} = staffMenuDrag;
+  const {top,bottom} = staffMenuList.getBoundingClientRect();
+  const previous = staffMenuList.scrollTop;
+  if(y<top+32) staffMenuList.scrollTop -= 8;
+  else if(y>bottom-32) staffMenuList.scrollTop += 8;
+  if(staffMenuList.scrollTop!==previous) placeStaffMenuRow();
+  staffMenuDrag.frame = requestAnimationFrame(scrollStaffMenuWhileDragging);
+}
+
+function finishStaffMenuDrag(commit){
+  if(!staffMenuDrag) return;
+  const {row,from,pointerId,frame} = staffMenuDrag;
+  staffMenuDrag = null;
+  cancelAnimationFrame(frame);
+  if(staffMenuList.hasPointerCapture(pointerId)) staffMenuList.releasePointerCapture(pointerId);
+  if(!frame) return;
+  const to = [...staffMenuList.children].indexOf(row);
+  if(commit && to!==from) moveStaffMenuItem(from,to);
+  else renderStaffMenuDraft();
+}
+
+staffMenuList.addEventListener('pointerdown',event=>{
+  const handle = event.target.closest('.sidebar-menu-handle');
+  if(!handle || handle.disabled || event.button!==0 || !event.isPrimary || staffMenuDrag) return;
+  event.preventDefault();
+  const row = handle.closest('li');
+  staffMenuList.setPointerCapture(event.pointerId);
+  staffMenuDrag = {row,from:[...staffMenuList.children].indexOf(row),pointerId:event.pointerId,startY:event.clientY,y:event.clientY,frame:0};
+});
+staffMenuList.addEventListener('pointermove',event=>{
+  if(staffMenuDrag?.pointerId!==event.pointerId) return;
+  staffMenuDrag.y = event.clientY;
+  if(!staffMenuDrag.frame){
+    if(Math.abs(event.clientY-staffMenuDrag.startY)<4) return;
+    staffMenuDrag.row.classList.add('sidebar-menu-dragging');
+    staffMenuDrag.frame = requestAnimationFrame(scrollStaffMenuWhileDragging);
+  }
+  placeStaffMenuRow();
+});
+staffMenuList.addEventListener('pointerup',event=>{
+  if(staffMenuDrag?.pointerId===event.pointerId) finishStaffMenuDrag(true);
+});
+for(const name of ['pointercancel','lostpointercapture']){
+  staffMenuList.addEventListener(name,event=>{
+    if(staffMenuDrag?.pointerId===event.pointerId) finishStaffMenuDrag(false);
+  });
+}
+document.getElementById('staffMenuDialog').addEventListener('close',()=>finishStaffMenuDrag(false));
