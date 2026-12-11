@@ -615,9 +615,11 @@ async function loadStaffData(){
     if(document.getElementById('tab-storage').classList.contains('active')) renderStorage();
   });
   let savedTab = null;
-  try{ savedTab = localStorage.getItem('sklad42_active_tab'); }catch(e){}
+  if(staffMenuAccountId){
+    try{ savedTab = localStorage.getItem('sklad42_active_tab:'+staffMenuAccountId); }catch(e){}
+  }
   const validTabs = ['inventory','clients','storage','supplies','employees'];
-  if(savedTab && validTabs.includes(savedTab) && savedTab!=='inventory' && isTabActive('tab-inventory')){
+  if(savedTab && validTabs.includes(savedTab) && savedTab!=='inventory' && !staffMenuPreferences.hidden.includes(savedTab) && hasPermission(savedTab) && isTabActive('tab-inventory')){
     switchTab(savedTab);
   }
   applyNavPermissions();
@@ -640,7 +642,7 @@ async function initApp(){
 
   const { data: { session } } = await sb.auth.getSession();
   if(session){
-    await resolveCurrentEmployeeAndEnter();
+    await resolveCurrentEmployeeAndEnter(session.user);
   } else {
     showLoginForm();
   }

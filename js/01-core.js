@@ -508,16 +508,11 @@ function hasPermission(key){
 }
 function applyNavPermissions(){
   if(clientViewMode) return; // в клиентском портале навигация уже настроена отдельно
-  let firstVisible = null;
-  document.querySelectorAll('.nav-item[data-tab]').forEach(el=>{
-    const tab = el.dataset.tab;
-    const allowed = hasPermission(tab);
-    el.style.display = allowed ? '' : 'none';
-    if(allowed && !firstVisible) firstVisible = tab;
-  });
+  const visible = applyStaffMenu();
+  const firstVisible = visible[0];
   const activeEl = document.querySelector('.nav-item.active[data-tab]');
   const activeTab = activeEl ? activeEl.dataset.tab : null;
-  if(!activeTab || !hasPermission(activeTab)){
+  if(!visible.includes(activeTab)){
     if(firstVisible){ switchTab(firstVisible); }
     else {
       document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
@@ -838,7 +833,9 @@ function switchTab(tab){
   if(tab==='portal-pack') packLoadPortal();
   if(tab==='journal') renderJournal();
   if(tab==='employees') renderEmployeesTab();
-  try{ localStorage.setItem('sklad42_active_tab', tab); }catch(e){}
+  if(!clientViewMode && staffMenuAccountId){
+    try{ localStorage.setItem('sklad42_active_tab:'+staffMenuAccountId, tab); }catch(e){}
+  }
 }
 document.querySelectorAll('.nav-item').forEach(n=>{
   n.addEventListener('click', ()=>{ switchTab(n.dataset.tab); closeMobileSidebar(); });

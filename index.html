@@ -190,6 +190,15 @@
     border-top:1px solid #2C2922;
     padding-top:14px;
   }
+  .sidebar-menu-button{flex:none;align-self:start;margin:4px 12px 8px;padding:4px 0;border:0;background:transparent;color:#C9C3B4;font:inherit;font-size:12px;cursor:pointer;}
+  .sidebar-menu-button:hover,.sidebar-menu-button:focus-visible{color:#fff;}
+  .sidebar-menu-dialog{width:min(500px,calc(100% - 24px));max-height:calc(100% - 24px);padding:20px;border:1px solid var(--line);border-radius:14px;color:var(--ink);}
+  .sidebar-menu-dialog::backdrop{background:#1c1b1966;}
+  .sidebar-menu-list{margin:12px 0;padding:0;list-style:none;overflow:auto;max-height:50vh;}
+  .sidebar-menu-list li{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line);}
+  .sidebar-menu-list label{display:flex;flex:1;align-items:center;gap:8px;font-size:13px;cursor:pointer;}
+  .sidebar-menu-list button{min-width:36px;padding:6px;justify-content:center;}
+  .sidebar-menu-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;}
 
   /* Main */
   .main{flex:1;min-width:0;display:flex;flex-direction:column;}
@@ -619,6 +628,7 @@
   <div class="sidebar" id="sidebarEl">
     <div class="logo"><b>ТелеПак</b><span>WMS</span></div>
     <div class="nav-group-label">Склад</div>
+    <button type="button" class="sidebar-menu-button" id="staffMenuButton" hidden onclick="openStaffMenuSettings()">Настроить меню</button>
     <div class="nav-item" data-tab="dashboard" style="padding-left:26px"><span class="num">00</span>Дашборд</div>
     <div class="nav-item active" data-tab="inventory" style="padding-left:26px"><span class="num">01</span>Остатки</div>
     <div class="nav-item" data-tab="portal-supplies" style="display:none"><span class="num">02</span>Плановые поставки</div>
@@ -1192,8 +1202,19 @@
 </div>
 
 <div class="toast-wrap" id="toastWrap"></div>
+<dialog id="staffMenuDialog" class="sidebar-menu-dialog" aria-labelledby="staffMenuTitle">
+  <h2 id="staffMenuTitle">Настройка меню</h2>
+  <p>Стрелки меняют порядок, галочки управляют видимостью разделов.</p>
+  <ol class="sidebar-menu-list" id="staffMenuList"></ol>
+  <p id="staffMenuError" role="alert" hidden></p>
+  <div class="sidebar-menu-actions">
+    <button type="button" class="btn btn-ghost" onclick="resetStaffMenuDraft()">По умолчанию</button>
+    <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()">Отмена</button>
+    <button type="button" class="btn btn-primary" onclick="saveStaffMenuSettings()">Сохранить</button>
+  </div>
+</dialog>
 
-<script src="js/01-core.js?v=20261211-dds-expense-categories"></script>
+<script src="js/01-core.js?v=20261211-personal-sidebar"></script>
 <script src="js/02-inventory.js?v=20261207-wb-stock-opt-out"></script>
 <script src="js/03-clients-storage.js?v=20261208-marketplace-credentials"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
@@ -1205,13 +1226,14 @@
 <script src="js/10-kits-company-settings.js?v=20261206-kit-component-search"></script>
 <script src="js/11-stocktake.js?v=20261122c"></script>
 <script src="js/12-supplies.js?v=20261204-excel-variants"></script>
-<script src="js/13-employees-auth.js?v=20261130-wb-fbo"></script>
+<script src="js/13-employees-auth.js?v=20261211-personal-sidebar"></script>
 <script src="js/14-load-from-supabase.js?v=20261208-ozon-stock-transfer"></script>
 <script src="js/16-delivery-speed.js?v=20261122c"></script>
 <script src="js/17-ozon-products.js?v=20261122c"></script>
 <script src="js/18-glove-kits.js?v=20261122c"></script>
 <script src="js/19-ozon-fbs.js?v=20261210-ozon-product-scan"></script>
 <script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
-<script src="js/15-init.js?v=20261128-fast-wb-orders"></script>
+<script src="js/21-staff-menu.js?v=20261211-personal-sidebar"></script>
+<script src="js/15-init.js?v=20261211-personal-sidebar"></script>
 </body>
 </html>
