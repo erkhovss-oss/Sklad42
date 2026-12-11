@@ -894,9 +894,12 @@ async function discoverMissingFbsOrders(){
 }
 let fbsCloseSelectedOrders = [];
 function toggleFbsCloseSelected(orderId, checked){
-  orderId = Number(orderId);
-  if(checked){ if(!fbsCloseSelectedOrders.includes(orderId)) fbsCloseSelectedOrders.push(orderId); }
-  else { fbsCloseSelectedOrders = fbsCloseSelectedOrders.filter(id=>id!==orderId); }
+  toggleFbsSupplySelected(checked, [Number(orderId)]);
+}
+function toggleFbsSupplySelected(checked, orderIds){
+  const ids = new Set(orderIds);
+  fbsCloseSelectedOrders = checked ? [...new Set([...fbsCloseSelectedOrders, ...ids])]
+    : fbsCloseSelectedOrders.filter(id=>!ids.has(id));
   renderFbsBody();
 }
 function toggleAllFbsCloseSelected(checked, visibleIds){
@@ -1010,9 +1013,16 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
     const summary = isDelivered ? fbsGroupSummary(g.orders) : '';
     const missingKizInGroup = g.orders.filter(kizIsMissing).length;
     const outOfStockInGroup = g.orders.filter(o=>o.outOfStock).length;
+    const selectedCount = isDelivered ? 0 : g.orders.filter(o=>fbsCloseSelectedOrders.includes(o.orderId)).length;
     return `${dateHeading}
       <div class="panel" style="margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:10px">
+          ${!isDelivered ? `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px">
+            <input type="checkbox" aria-label="Выбрать все заказы поставки ${escapeHtml(g.supplyId || g.clientName)}"
+              data-order-ids="${escapeHtml(JSON.stringify(g.orders.map(o=>o.orderId)))}" ${selectedCount===g.orders.length?'checked':''}
+              ${selectedCount>0 && selectedCount<g.orders.length?'data-fbs-mixed':''}
+              onchange="toggleFbsSupplySelected(this.checked, JSON.parse(this.dataset.orderIds))"> Все заказы
+          </label>` : ''}
           <div style="cursor:pointer;flex:1" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">
             <div style="font-weight:600;font-size:14px">${g.supplyId ? 'Поставка ' + escapeHtml(g.supplyId) : 'Без номера поставки'}${!clientId?` · ${escapeHtml(g.clientName)}`:''}</div>
             <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(fbsSupplyWarehouseLabel(g.orders))}${createdLabel}</div>
@@ -1029,7 +1039,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
           <div style="border-top:1px solid var(--line)">
             ${g.orders.map(o=>`
               <div class="pick-row">
-                ${!isDelivered ? `<input type="checkbox" ${fbsCloseSelectedOrders.includes(o.orderId)?'checked':''} onchange="toggleFbsCloseSelected(${o.orderId}, this.checked)">` : ''}
+                ${!isDelivered ? `<input type="checkbox" aria-label="Выбрать заказ №${o.orderId}" ${fbsCloseSelectedOrders.includes(o.orderId)?'checked':''} onchange="toggleFbsCloseSelected(${o.orderId}, this.checked)">` : ''}
                 <div><div class="sku-name">${(pi=>pi.name)(findLocalProductInfo(o))}${(pi=>pi.color?` · ${escapeHtml(pi.color)}`:'')(findLocalProductInfo(o))}${o.size?` · ${o.size}`:''}${o.outOfStock?' <span style="color:var(--warn);font-weight:700">· ❌ НЕТ НА СКЛАДЕ</span>':''}</div><div class="sku-code mono">${o.article}${o.barcode?` · ШК ${o.barcode}`:''} · заказ №${o.orderId}${(pi=>pi.cell?` · яч. ${pi.cell}`:'')(findLocalProductInfo(o))}${isDelivered ? (o.orderCreatedAt ? ` · ${timeAgoRu(o.orderCreatedAt)}` : '') : renderFbsAssemblyAge(o.orderCreatedAt)}${isDelivered?'':renderKizStatusLabel(o)}${isDelivered?'':pickBadgeHtml(o)}</div></div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                   ${!isDelivered && clientId ? renderTrbxAssignControl(o) : ''}
@@ -1116,7 +1126,7 @@ function renderFbsBody(){
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
           <span style="font-size:13px;color:var(--ink-soft)">Позиций на сборке: ${rows.length} · <b>Собрано ${rows.filter(isOrderPicked).length} / ${rows.length}</b>. Когда всё собрано и промаркировано — закройте поставку и передайте на склад WB.</span>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;white-space:nowrap;flex-wrap:wrap">
-            <input type="checkbox" ${allSelected?'checked':''} onchange="toggleAllFbsCloseSelected(this.checked, ${JSON.stringify(visibleIds)})"> Выбрать все
+            <input type="checkbox" ${allSelected?'checked':''} ${partialSelection?'data-fbs-mixed':''} onchange="toggleAllFbsCloseSelected(this.checked, ${JSON.stringify(visibleIds)})"> Выбрать все
           </label>
           ${fbsCloseSelectedOrders.length ? `<span style="font-size:12px;font-weight:600">Выбрано: ${fbsCloseSelectedOrders.length} из ${rows.length}</span>` : ''}
         </div>
@@ -1154,6 +1164,7 @@ function renderFbsBody(){
       ${clientId ? `<div id="fbsTrbxPanel"></div>` : `<p style="font-size:12px;color:var(--ink-faint);margin-bottom:14px">Выберите конкретного клиента, чтобы работать с коробами поставки (короба WB привязаны к одному продавцу).</p>`}
       ${renderFbsGroupedBySupply(rows, clientId)}
     `;
+    body.querySelectorAll('[data-fbs-mixed]').forEach(input=>{ input.indeterminate = true; });
     if(clientId){
       if(fbsTrbxLoadedFor !== clientId) loadFbsTrbxes(clientId);
       else renderFbsTrbxPanel(clientId);
@@ -1179,10 +1190,11 @@ function setAssemblyAutoSearch(on){ try{ localStorage.setItem('sklad42_assembly_
 let assemblyShowRemaining = false;
 let lastScanMsg = '', lastScanErr = false;
 function isOrderPicked(o){ return !!o.pickedAt || assemblyDoneIds.has(o.orderId); }
-function assemblyPool(){
+function assemblyPool(useSelection = false){
   const sel = document.getElementById('fbsClientSelect');
   const clientId = sel ? sel.value : '';
-  return fbsOrders.filter(o=>(!clientId || o.clientId===clientId) && fbsTabOf(o)==='confirm');
+  const selected = useSelection ? new Set(fbsCloseSelectedOrders) : new Set();
+  return fbsOrders.filter(o=>(!clientId || o.clientId===clientId) && fbsTabOf(o)==='confirm' && (!selected.size || selected.has(o.orderId)));
 }
 function pickProgress(pool){
   pool = pool || assemblyPool();
@@ -1205,7 +1217,7 @@ function pickProgressHtml(){
     </div>`;
 }
 function pickChipHtml(){
-  const p = pickProgress();
+  const p = pickProgress(assemblyPool(true));
   const allDone = p.total > 0 && p.remaining.length === 0 && p.noStock === 0;
   return `<span class="status ${allDone?'assembled':'planned'}" style="cursor:default">Собрано ${p.picked} / ${p.total}</span>`;
 }
@@ -1450,8 +1462,7 @@ function startAssemblyMode(){
   scanModeActive = false;
   assemblyDoneIds = new Set();
   assemblyResume = null;
-  const clientId = document.getElementById('fbsClientSelect').value;
-  const pool = fbsOrders.filter(o=>(!clientId || o.clientId===clientId) && fbsTabOf(o)==='confirm');
+  const pool = assemblyPool(true);
   const rows = pool.filter(o=>!isOrderPicked(o))
     .sort((a,b)=> (a.clientName||'').localeCompare(b.clientName||'') || (a.article||'').localeCompare(b.article||'') || (a.barcode||'').localeCompare(b.barcode||''));
   if(!pool.length){ toast('Нет заказов на сборке'); return; }
@@ -2986,7 +2997,8 @@ async function shipSubmit(){
     const toClose = st.orders;
     toClose.forEach(o=>{ o.supplierStatus = 'complete'; });
     if(toClose.length) sb.from('wb_orders').update({supplier_status:'complete'}).in('order_id', toClose.map(o=>o.orderId)).then(()=>{});
-    fbsCloseSelectedOrders = [];
+    const shippedIds = new Set(toClose.map(o=>o.orderId));
+    fbsCloseSelectedOrders = fbsCloseSelectedOrders.filter(id=>!shippedIds.has(id));
     fbsTrbxes = [];
     fbsTrbxLoadedFor = '';
     closeSupplyShipment();
@@ -3002,7 +3014,19 @@ async function shipSubmit(){
 }
 
 async function closeFbsSupply(explicitClientId, explicitSupplyId){
-  const clientId = explicitClientId || document.getElementById('fbsClientSelect').value;
+  let clientId = explicitClientId || document.getElementById('fbsClientSelect').value;
+  let shipSupplyId = explicitSupplyId || '';
+  if(!explicitClientId && fbsCloseSelectedOrders.length){
+    const selectedOrders = assemblyPool(true);
+    const first = selectedOrders[0];
+    if(!first){ toast('Выберите заказы для отгрузки'); return; }
+    if(selectedOrders.some(o=>o.clientId!==first.clientId || o.wbSupplyId!==first.wbSupplyId)){
+      toast('Выбрано несколько поставок. Нажмите «Отгрузка поставки» в строке нужной поставки');
+      return;
+    }
+    clientId = first.clientId;
+    shipSupplyId = first.wbSupplyId || '';
+  }
   const client = clients.find(c=>c.id===clientId);
   if(!clientId){ toast('Выберите конкретного клиента, чтобы закрыть его поставку'); return; }
 
@@ -3010,7 +3034,6 @@ async function closeFbsSupply(explicitClientId, explicitSupplyId){
   // Отгружается ровно та, на чьей кнопке нажали, и только её заказы — иначе «Собрано 12 из 13» считало бы и перенесённые заказы.
   const confirmedAll = fbsOrders.filter(o=>o.clientId===clientId && fbsTabOf(o)==='confirm');
   const supplyKeys = [...new Set(confirmedAll.map(o=>o.wbSupplyId||''))];
-  let shipSupplyId = explicitSupplyId || '';
   if(!shipSupplyId && supplyKeys.length > 1){
     toast('У клиента несколько поставок — нажмите «Отгрузка поставки» в строке нужной поставки');
     return;
@@ -3018,6 +3041,7 @@ async function closeFbsSupply(explicitClientId, explicitSupplyId){
   const allConfirmed = shipSupplyId ? confirmedAll.filter(o=>o.wbSupplyId===shipSupplyId) : confirmedAll;
   if(!shipSupplyId && supplyKeys.length === 1 && supplyKeys[0]) shipSupplyId = supplyKeys[0];
   const selected = fbsCloseSelectedOrders.filter(id=>allConfirmed.some(o=>o.orderId===id));
+  if(fbsCloseSelectedOrders.length && !selected.length){ toast('Отметьте заказы этой поставки для отгрузки'); return; }
   const isPartial = selected.length>0 && selected.length<allConfirmed.length;
   const toClose = isPartial ? allConfirmed.filter(o=>selected.includes(o.orderId)) : allConfirmed;
   const toHold = isPartial ? allConfirmed.filter(o=>!selected.includes(o.orderId)) : [];
@@ -3066,7 +3090,7 @@ async function closeFbsSupply(explicitClientId, explicitSupplyId){
 }
 function printFbsPickList(){
   const clientId = document.getElementById('fbsClientSelect').value;
-  const items = fbsOrders.filter(o=>(!clientId || o.clientId===clientId) && fbsTabOf(o)==='confirm')
+  const items = assemblyPool(true)
     .map(o=>({ order:o, pi:findLocalProductInfo(o) }))
     .sort((a,b)=>{
       if(a.pi.cell && b.pi.cell) return a.pi.cell - b.pi.cell;
