@@ -536,6 +536,15 @@ function renderDdsMonthGrid(){
   const totals = rows=>Array.from({length:days},(_,i)=>sum(rows.map(row=>row.amounts[i])));
   const income = totals(incomeRows);
   const expense = totals(expenseRows);
+  const taxPaid = categories.expense.get('Налоги')?.amounts ?? income.map(()=>0);
+  const taxAccrued = income.map(()=>0);
+  for(const entry of entries){
+    if(entry.type!=='income') continue;
+    const kopeks = Math.round(Math.abs(entry.amount)*100);
+    taxAccrued[Number(entry.date.slice(-2))-1] += Math.sign(entry.amount)*Math.round(kopeks*7/100);
+  }
+  const balance = income.map((amount,i)=>amount-expense[i]);
+  const balanceWithTax = balance.map((amount,i)=>amount+taxPaid[i]-taxAccrued[i]);
   const incomeTotal = sum(income);
   const money = amount=>amount ? ddsMonthAmount.format(amount/100) : '—';
   const endCells = amounts=>{
@@ -569,10 +578,12 @@ function renderDdsMonthGrid(){
     <table class="dds-month-grid" aria-label="Операции за месяц в рублях">
       <thead><tr><th scope="col">${byClient?'Клиент':'Категория'}</th>${income.map((_,i)=>`<th scope="col">${String(i+1).padStart(2,'0')}.${month.slice(5)}</th>`).join('')}<th scope="col">За месяц, ₽</th><th scope="col">Доля от прихода</th></tr></thead>
       <tbody>
-        ${summary('Баланс',income.map((amount,i)=>amount-expense[i]),'balance')}
+        ${summary('Баланс по операциям',balance,'balance')}
+        ${summary('Баланс с налогом 7%',balanceWithTax,'balance')}
         ${summary('Приход',income,'income')}
         ${byClient ? clientRows() : incomeRows.map(row=>detail(row)).join('')}
-        ${summary('Расходы',expense,'expense')}${expenseRows.map(row=>detail(row)).join('')}
+        ${summary('Расходы по операциям',expense,'expense')}${expenseRows.map(row=>row.category==='Налоги'
+          ? summary('Налоги · расчёт 7%',taxAccrued,'tax')+detail(row,'Налоги · оплачено') : detail(row)).join('')}
       </tbody>
     </table>
   </div>`;
