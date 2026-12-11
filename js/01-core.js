@@ -589,7 +589,47 @@ async function loadDashFbsData(from, to, clientName, basis){
     hasPermission('dds') ? loadDashFbsRevenue(from, to, clientName) : null
   ]);
   if(orders.error) console.error(orders.error);
-  return {orders:orders.error ? null : orders.data,revenue};
+  return {orders:orders.error ? null : orders.data,revenue,from,to,clientName,basis};
+}
+async function downloadDashFbsExcel(){
+  const from = document.getElementById('dashDateFrom').value;
+  const to = document.getElementById('dashDateTo').value;
+  if(!from || !to || from>to){ toast('Укажите корректный период для выгрузки'); return; }
+  if(typeof XLSX==='undefined'){ toast('Не удалось загрузить Excel. Обновите страницу.'); return; }
+
+  if(dashboardFbs?.from!==from || dashboardFbs?.to!==to) await refreshDashFbs();
+  const report = dashboardFbs;
+  if(report?.from!==from || report?.to!==to || report.clientName!==dashFbsClient || report.basis!==dashFbsDateBasis) return;
+  const days = report.orders?.byDay;
+  if(!days?.length){ toast('Нет данных для выгрузки за выбранный период'); return; }
+
+  const shipped = report.basis==='shipped';
+  const firstDay = days[0].d;
+  const lastDay = days[days.length-1].d;
+  const rows = [
+    ['Заказы FBS', shipped ? 'По дате отгрузки, МСК' : 'По дате создания, МСК'],
+    ['Клиент', report.clientName || 'Все клиенты'],
+    ['Период', firstDay, lastDay],
+    [shipped ? 'Wildberries по дате закрытия поставки. Даты отгрузки Ozon недоступны.' : 'Включая отменённые заказы.'],
+    [],
+    shipped ? ['Дата', 'Wildberries'] : ['Дата', 'Wildberries', 'Ozon', 'Всего']
+  ];
+  const firstDataRow = rows.length;
+  const excelEpoch = Date.UTC(1899, 11, 30);
+  for(const {d,wb,ozon} of days){
+    const dateSerial = (Date.parse(d+'T00:00:00Z')-excelEpoch)/86400000;
+    rows.push(shipped ? [dateSerial,wb] : [dateSerial,wb,ozon,wb+ozon]);
+  }
+  const wbTotal = report.orders.wb.total;
+  const ozonTotal = report.orders.ozon?.total;
+  rows.push(shipped ? ['Итого',wbTotal] : ['Итого',wbTotal,ozonTotal,wbTotal+ozonTotal]);
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet['!cols'] = [{wch:16},{wch:30},{wch:14},{wch:14}];
+  for(let i=0;i<days.length;i++) sheet['A'+(firstDataRow+i+1)].z = 'dd"."mm"."yyyy';
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook,sheet,'Заказы по дням');
+  XLSX.writeFile(workbook,`FBS_${shipped?'отгрузка':'создание'}_${firstDay}_${lastDay}.xlsx`);
 }
 async function loadDashFbsRevenue(from, to, clientName){
   const warehouse = myWarehouseId();
@@ -659,6 +699,7 @@ function renderDashFbsPanel(){
           <option value="shipped" ${shipped?'selected':''}>По дате отгрузки</option>
         </select>
         <select class="search" aria-label="Клиент для отчёта FBS" onchange="setDashFbsClient(this.value)">${clientOpts}</select>
+        <button type="button" class="btn btn-ghost" onclick="downloadDashFbsExcel()" ${f?.byDay?.length?'':'disabled'}>Скачать Excel</button>
       </div>
     </div>`;
   const total = f && !shipped ? f.wb.total + f.ozon.total : 0;
