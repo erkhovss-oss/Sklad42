@@ -25,6 +25,9 @@ function renderDdsClientSelect(){
   select.innerHTML = `<option value="">Без привязки к клиенту</option>` + clients.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
   if(clients.find(c=>c.id===prev)) select.value = prev;
 }
+function ddsWarehouseOptions(selectedId='MAIN'){
+  return warehouses.map(w=>`<option value="${escapeHtml(w.id)}" ${w.id===selectedId?'selected':''}>${escapeHtml(w.name)}</option>`).join('');
+}
 function renderDdsWarehouseSelect(){
   const select = document.getElementById('ddsWarehouse');
   if(!select) return;
@@ -33,9 +36,9 @@ function renderDdsWarehouseSelect(){
     select.value = myWarehouseId();
     select.disabled = true;
   } else {
-    const prev = select.value;
-    select.innerHTML = warehouses.map(w=>`<option value="${w.id}">${escapeHtml(w.name)}</option>`).join('');
-    if(warehouses.some(w=>w.id===prev)) select.value = prev;
+    const previousId = select.value;
+    select.innerHTML = ddsWarehouseOptions(warehouses.some(w=>w.id===previousId) ? previousId : 'MAIN');
+    select.disabled = false;
   }
 }
 function renderDds(){
@@ -549,7 +552,7 @@ function openDdsMonthCell(rowIndex,dayIndex){
       ${row.canAdd ? `<div class="dds-month-fields">
         ${row.category ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('')}</select></label>`}
         ${document.getElementById('ddsMonthGroup').value==='category' ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
-        ${!warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${warehouses.map(w=>`<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`).join('')}</select></label>` : ''}
+        ${!warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
         <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" required autofocus></label>
         <label>Комментарий<input class="search" name="description"></label>
       </div>` : ''}
