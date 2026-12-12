@@ -43,6 +43,7 @@ function renderDdsWarehouseSelect(){
   }
 }
 function renderDds(){
+  document.getElementById('ddsStorageIncomeBtn').disabled = staffSectionLoads?.storageHistory.pending === true;
   renderDdsClientSelect();
   renderDdsWarehouseSelect();
   updateDdsCategoryOptions();

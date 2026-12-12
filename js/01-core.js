@@ -804,6 +804,12 @@ function renderDashboard(s){
   `;
 }
 const PORTAL_SIDEBAR_TABS = new Set(['inventory','portal-supplies','portal-kiz','portal-pack']);
+let staffSectionLoads = null;
+let sidebarNavigation = 0;
+const sidebarLoadingStatus = document.createElement('div');
+sidebarLoadingStatus.className = 'panel empty sidebar-loading-status';
+sidebarLoadingStatus.setAttribute('role','status');
+sidebarLoadingStatus.textContent = 'Загружаем данные раздела…';
 function requestedSidebarTab(){
   return new URLSearchParams(location.hash.slice(1)).get('view');
 }
@@ -816,10 +822,34 @@ function switchTab(tab){
     toast('Нет доступа к этому разделу');
     return false;
   }
-  if(tab==='dashboard' && !dashboardStats) loadDashboard();
+  const navigation = ++sidebarNavigation;
+  const user = currentUser;
+  const section = document.getElementById('tab-'+tab);
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.tab===tab));
-  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
-  document.getElementById('tab-'+tab).classList.add('active');
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active','sidebar-loading'));
+  sidebarLoadingStatus.remove();
+  section.classList.add('active');
+  const load = !clientViewMode && staffSectionLoads
+    ? staffSectionLoads.sections.get(tab) || staffSectionLoads.all : null;
+  if(load?.pending){
+    section.classList.add('sidebar-loading');
+    section.append(sidebarLoadingStatus);
+    void load.done.then(()=>{
+      if(navigation!==sidebarNavigation || user!==currentUser || !canOpenSidebarTab(tab)) return;
+      sidebarLoadingStatus.remove();
+      section.classList.remove('sidebar-loading');
+      renderSidebarTab(tab);
+    }).catch(console.error);
+  }else{
+    renderSidebarTab(tab);
+  }
+  if(!clientViewMode && staffMenuAccountId){
+    try{ localStorage.setItem('sklad42_active_tab:'+staffMenuAccountId, tab); }catch(e){}
+  }
+  return true;
+}
+function renderSidebarTab(tab){
+  if(tab==='dashboard' && !dashboardStats) loadDashboard();
   if(tab==='inventory') renderInventory();
   if(tab==='clients') renderClients();
   if(tab==='storage') renderStorage();
@@ -841,10 +871,6 @@ function switchTab(tab){
   if(tab==='portal-pack') packLoadPortal();
   if(tab==='journal') renderJournal();
   if(tab==='employees') renderEmployeesTab();
-  if(!clientViewMode && staffMenuAccountId){
-    try{ localStorage.setItem('sklad42_active_tab:'+staffMenuAccountId, tab); }catch(e){}
-  }
-  return true;
 }
 document.getElementById('sidebarEl').addEventListener('click',event=>{
   const link = event.target.closest('a.nav-item[data-tab]');
