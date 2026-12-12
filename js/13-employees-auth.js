@@ -6,10 +6,8 @@ function showLoginForm(){
   if(loading) loading.style.display = 'none';
   if(form) form.style.display = 'block';
 }
-function enterApp(emp){
+function prepareStaffApp(emp){
   currentUser = emp;
-  document.getElementById('loginScreen').style.display = 'none';
-  document.getElementById('appRoot').style.display = 'flex';
   const role = roles.find(r=>r.id===emp.roleId);
   document.getElementById('sidebarFoot').innerHTML = `
     <div class="sidebar-user">
@@ -18,6 +16,10 @@ function enterApp(emp){
     </div>
     <button class="btn btn-ghost" style="width:100%;justify-content:center;padding:6px" onclick="logout()">Выйти</button>
   `;
+}
+function showStaffApp(){
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('appRoot').style.display = 'flex';
 }
 async function resolveCurrentEmployeeAndEnter(sessionUser){
   const menuUser = sb.auth.getUser().then(({data,error})=>error ? sessionUser : data.user).catch(()=>sessionUser);
@@ -55,9 +57,22 @@ async function resolveCurrentEmployeeAndEnter(sessionUser){
   try{ await loadRoles(); }catch(e){ console.error(e); }
   if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
   setStaffMenuAccount(await menuUser);
-  enterApp(mapped);
+  prepareStaffApp(mapped);
+  const opensRequestedTab = canOpenSidebarTab(requestedSidebarTab());
+  if(opensRequestedTab){
+    document.getElementById('loginFormWrap').style.display = 'none';
+    document.getElementById('loginLoading').style.display = 'block';
+  }else{
+    showStaffApp();
+  }
   applyNavPermissions();
-  await loadStaffData();
+  try{
+    await loadStaffData();
+  }finally{
+    if(opensRequestedTab && currentUser===mapped){
+      showStaffApp();
+    }
+  }
 }
 async function attemptLogin(){
   const loginRaw = document.getElementById('loginInput').value.trim();
