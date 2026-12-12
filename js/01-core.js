@@ -803,10 +803,18 @@ function renderDashboard(s){
     </div>
   `;
 }
+const PORTAL_SIDEBAR_TABS = new Set(['inventory','portal-supplies','portal-kiz','portal-pack']);
+function requestedSidebarTab(){
+  return new URLSearchParams(location.hash.slice(1)).get('view');
+}
+function canOpenSidebarTab(tab){
+  if(!tab || !document.getElementById('tab-'+tab)) return false;
+  return clientViewMode ? PORTAL_SIDEBAR_TABS.has(tab) : !tab.startsWith('portal-') && hasPermission(tab);
+}
 function switchTab(tab){
-  if(!clientViewMode && !hasPermission(tab)){
+  if(!canOpenSidebarTab(tab)){
     toast('Нет доступа к этому разделу');
-    return;
+    return false;
   }
   if(tab==='dashboard' && !dashboardStats) loadDashboard();
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.tab===tab));
@@ -836,9 +844,16 @@ function switchTab(tab){
   if(!clientViewMode && staffMenuAccountId){
     try{ localStorage.setItem('sklad42_active_tab:'+staffMenuAccountId, tab); }catch(e){}
   }
+  return true;
 }
-document.querySelectorAll('.nav-item').forEach(n=>{
-  n.addEventListener('click', ()=>{ switchTab(n.dataset.tab); closeMobileSidebar(); });
+document.getElementById('sidebarEl').addEventListener('click',event=>{
+  const link = event.target.closest('a.nav-item[data-tab]');
+  if(!link || event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if(switchTab(link.dataset.tab)){
+    history.replaceState(null,'',link.hash);
+    closeMobileSidebar();
+  }
 });
 function toggleMobileSidebar(){
   document.getElementById('sidebarEl').classList.toggle('open');

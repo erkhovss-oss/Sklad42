@@ -154,6 +154,7 @@
     letter-spacing:0.02em;
     text-transform:uppercase;
     color:#C9C3B4;
+    text-decoration:none;
     cursor:pointer;
     border:1px solid transparent;
     position:relative;
@@ -661,24 +662,24 @@
     <div class="logo"><b>ТелеПак</b><span>WMS</span></div>
     <div class="nav-group-label">Склад</div>
     <button type="button" class="sidebar-menu-button" id="staffMenuButton" hidden onclick="openStaffMenuSettings()">Настроить меню</button>
-    <div class="nav-item" data-tab="dashboard"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-chart"></use></svg><span class="nav-label">Дашборд</span></div>
-    <div class="nav-item active" data-tab="inventory"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Остатки</span></div>
-    <div class="nav-item" data-tab="portal-supplies" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Плановые поставки</span></div>
-    <div class="nav-item" data-tab="portal-kiz" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-barcode"></use></svg><span class="nav-label">КИЗ</span></div>
-    <div class="nav-item" data-tab="clients"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-users"></use></svg><span class="nav-label">Клиенты</span></div>
-    <div class="nav-item" data-tab="storage"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-storage"></use></svg><span class="nav-label">Хранение</span></div>
-    <div class="nav-item" data-tab="supplies"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Приемка</span></div>
-    <div class="nav-item" data-tab="outbound"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-truck"></use></svg><span class="nav-label">Поставка на склад</span></div>
-    <div class="nav-item" data-tab="fbs"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-clipboard"></use></svg><span class="nav-label">FBS WB</span></div>
-    <div class="nav-item" data-tab="fbo" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Поставки ФБО WB</span></div>
-    <div class="nav-item" data-tab="ozon"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-bag"></use></svg><span class="nav-label">FBS Ozon</span></div>
-    <div class="nav-item" data-tab="dds"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-wallet"></use></svg><span class="nav-label">ДДС</span></div>
-    <div class="nav-item" data-tab="stocktake"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-checklist"></use></svg><span class="nav-label">Инвентаризация</span></div>
-    <div class="nav-item" data-tab="warehouses"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Склады</span></div>
-    <div class="nav-item" data-tab="consumables"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-layers"></use></svg><span class="nav-label">Расходники</span></div>
-    <div class="nav-item" data-tab="returns"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-return"></use></svg><span class="nav-label">Возвраты</span></div>
-    <div class="nav-item" data-tab="journal"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-book"></use></svg><span class="nav-label">Журнал</span></div>
-    <div class="nav-item" data-tab="employees"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-badge"></use></svg><span class="nav-label">Сотрудники</span></div>
+    <a class="nav-item" data-tab="dashboard" href="#view=dashboard"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-chart"></use></svg><span class="nav-label">Дашборд</span></a>
+    <a class="nav-item active" data-tab="inventory" href="#view=inventory"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Остатки</span></a>
+    <a class="nav-item" data-tab="portal-supplies" href="#view=portal-supplies" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Плановые поставки</span></a>
+    <a class="nav-item" data-tab="portal-kiz" href="#view=portal-kiz" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-barcode"></use></svg><span class="nav-label">КИЗ</span></a>
+    <a class="nav-item" data-tab="clients" href="#view=clients"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-users"></use></svg><span class="nav-label">Клиенты</span></a>
+    <a class="nav-item" data-tab="storage" href="#view=storage"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-storage"></use></svg><span class="nav-label">Хранение</span></a>
+    <a class="nav-item" data-tab="supplies" href="#view=supplies"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-calendar"></use></svg><span class="nav-label">Приемка</span></a>
+    <a class="nav-item" data-tab="outbound" href="#view=outbound"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-truck"></use></svg><span class="nav-label">Поставка на склад</span></a>
+    <a class="nav-item" data-tab="fbs" href="#view=fbs"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-clipboard"></use></svg><span class="nav-label">FBS WB</span></a>
+    <a class="nav-item" data-tab="fbo" href="#view=fbo" style="display:none"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Поставки ФБО WB</span></a>
+    <a class="nav-item" data-tab="ozon" href="#view=ozon"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-bag"></use></svg><span class="nav-label">FBS Ozon</span></a>
+    <a class="nav-item" data-tab="dds" href="#view=dds"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-wallet"></use></svg><span class="nav-label">ДДС</span></a>
+    <a class="nav-item" data-tab="stocktake" href="#view=stocktake"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-checklist"></use></svg><span class="nav-label">Инвентаризация</span></a>
+    <a class="nav-item" data-tab="warehouses" href="#view=warehouses"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-warehouse"></use></svg><span class="nav-label">Склады</span></a>
+    <a class="nav-item" data-tab="consumables" href="#view=consumables"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-layers"></use></svg><span class="nav-label">Расходники</span></a>
+    <a class="nav-item" data-tab="returns" href="#view=returns"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-return"></use></svg><span class="nav-label">Возвраты</span></a>
+    <a class="nav-item" data-tab="journal" href="#view=journal"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-book"></use></svg><span class="nav-label">Журнал</span></a>
+    <a class="nav-item" data-tab="employees" href="#view=employees"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-badge"></use></svg><span class="nav-label">Сотрудники</span></a>
     <div class="sidebar-foot" id="sidebarFoot">ТелеПак · WMS</div>
   </div>
 
@@ -1256,7 +1257,7 @@
   </div>
 </dialog>
 
-<script src="js/01-core.js?v=20261211-personal-sidebar"></script>
+<script src="js/01-core.js?v=20261212-sidebar-links"></script>
 <script src="js/02-inventory.js?v=20261207-wb-stock-opt-out"></script>
 <script src="js/03-clients-storage.js?v=20261208-marketplace-credentials"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
@@ -1265,7 +1266,7 @@
 <script src="js/07-dds-billing.js?v=20261211-dds-delete-and-date-highlight"></script>
 <script src="js/08-warehouses-consumables.js?v=20261122c"></script>
 <script src="js/09-returns-journal.js?v=20261127-wb-stock-integrity"></script>
-<script src="js/10-kits-company-settings.js?v=20261211-section-names"></script>
+<script src="js/10-kits-company-settings.js?v=20261212-sidebar-links"></script>
 <script src="js/11-stocktake.js?v=20261122c"></script>
 <script src="js/12-supplies.js?v=20261204-excel-variants"></script>
 <script src="js/13-employees-auth.js?v=20261211-section-names"></script>
@@ -1276,6 +1277,6 @@
 <script src="js/19-ozon-fbs.js?v=20261210-ozon-product-scan"></script>
 <script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
 <script src="js/21-staff-menu.js?v=20261211-sidebar-icons"></script>
-<script src="js/15-init.js?v=20261211-personal-sidebar"></script>
+<script src="js/15-init.js?v=20261212-sidebar-links"></script>
 </body>
 </html>
