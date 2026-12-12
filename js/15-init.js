@@ -593,29 +593,57 @@ function stopRealtime(){
   Object.keys(realtimeTimers).forEach(k=>clearTimeout(realtimeTimers[k]));
 }
 
-async function loadStaffData(){
-  try{
-    const clientsLoaded = loadClients().then(()=>{
-      if(isTabActive('tab-fbs')){
-        renderFbsClientSelect();
-        tryRealtimeRender('wb');
-      }
-    });
-    const fbsLoaded = loadActiveFbsOrders();
-    void fbsLoaded.then(()=>loadFbsOrderHistory());
-    const inventoryLoaded = loadInventory().then(()=>tryRealtimeRender('wb'));
-    await Promise.all([clientsLoaded, fbsLoaded, inventoryLoaded, loadRoles(), loadEmployees(), loadInventoryBarcodes(), loadMovementLog(), loadWriteOffLog(), loadReceivingLog(), loadSupplies(), loadOutboundSupplies(), loadOutboundBoxes(), loadBoxSizes(), loadKizScans(), loadOzonOrders(), loadOzonOffers(), loadDdsEntries(), loadFbsTariffs(), loadTochkaSettings(), loadWarehouses(), loadCompanySettings(), loadStocktakes(), loadConsumables(), loadKitComponents(), loadReturns()]);
-  }catch(err){
-    console.error(err);
-  }
-  if(!inventory.length && !employees.length){
-    toast('Не удалось подключиться к базе данных — проверьте, что SQL-схема выполнена');
-  }
-  renderInventory();
-  await loadStorageHistory();
-  recordAllStorageSnapshots().then(()=>{
-    if(document.getElementById('tab-storage').classList.contains('active')) renderStorage();
+function trackStaffLoad(requests){
+  const load = {pending:true};
+  load.done = Promise.allSettled(requests).then(results=>{
+    for(const result of results){
+      if(result.status==='rejected') console.error(result.reason);
+    }
+    load.pending = false;
   });
+  return load;
+}
+
+function loadStaffData(){
+  const user = currentUser;
+  const clientsLoaded = loadClients();
+  const ddsLoaded = loadDdsEntries();
+  const tochkaLoaded = loadTochkaSettings();
+  const warehousesLoaded = loadWarehouses();
+  const companyLoaded = loadCompanySettings();
+  const inventoryLoaded = loadInventory();
+  const fbsLoaded = loadActiveFbsOrders();
+  const storageHistory = trackStaffLoad([loadStorageHistory()]);
+  const all = trackStaffLoad([clientsLoaded, ddsLoaded, tochkaLoaded, warehousesLoaded, companyLoaded,
+    inventoryLoaded, fbsLoaded, loadEmployees(), loadInventoryBarcodes(), loadMovementLog(),
+    loadWriteOffLog(), loadReceivingLog(), loadSupplies(), loadOutboundSupplies(), loadOutboundBoxes(),
+    loadBoxSizes(), loadKizScans(), loadOzonOrders(), loadOzonOffers(), loadFbsTariffs(),
+    loadStocktakes(), loadConsumables(), loadKitComponents(), loadReturns()]);
+  const sections = new Map([
+    ['dashboard',trackStaffLoad([clientsLoaded])],
+    ['dds',trackStaffLoad([clientsLoaded,ddsLoaded,tochkaLoaded,warehousesLoaded,companyLoaded])],
+    ['storage',trackStaffLoad([all.done,storageHistory.done])],
+  ]);
+  staffSectionLoads = {all,sections,storageHistory};
+  void storageHistory.done.then(()=>{
+    if(currentUser===user) document.getElementById('ddsStorageIncomeBtn').disabled = false;
+  });
+  void all.done.then(()=>{
+    if(currentUser!==user) return;
+    if(!inventory.length && !employees.length){
+      toast('Не удалось подключиться к базе данных — проверьте, что SQL-схема выполнена');
+    }
+    startRealtime();
+    return loadFbsOrderHistory();
+  }).catch(console.error);
+  void sections.get('storage').done.then(async ()=>{
+    if(currentUser!==user) return;
+    await recordAllStorageSnapshots();
+    if(currentUser===user && isTabActive('tab-storage')) renderStorage();
+  }).catch(console.error);
+}
+
+function openInitialStaffTab(){
   let savedTab = null;
   if(staffMenuAccountId){
     try{ savedTab = localStorage.getItem('sklad42_active_tab:'+staffMenuAccountId); }catch(e){}
@@ -627,8 +655,9 @@ async function loadStaffData(){
     switchTab(requestedTab);
   }else if(savedTab && validTabs.includes(savedTab) && savedTab!=='inventory' && !staffMenuPreferences.hidden.includes(savedTab) && hasPermission(savedTab) && isTabActive('tab-inventory')){
     switchTab(savedTab);
+  }else if(isTabActive('tab-inventory') && !document.getElementById('tab-inventory').classList.contains('sidebar-loading')){
+    switchTab('inventory');
   }
-  startRealtime();
 }
 async function initApp(){
   if(!sb){

@@ -237,6 +237,10 @@
   .content{padding:26px 28px 60px 28px;flex:1;}
   .section{display:none;}
   .section.active{display:block;}
+  .section.sidebar-loading > :not(.page-head, .sidebar-loading-status),
+  .section.sidebar-loading .page-head > :not(h1, p, :has(h1)){
+    display:none!important;
+  }
 
   .page-head{
     display:flex;
@@ -1040,7 +1044,7 @@
             <div style="font-size:13px;font-weight:600;margin-bottom:2px">Приход по хранению уже считается в системе</div>
             <div style="font-size:12px;color:var(--ink-faint)">Возьмёт стоимость хранения по дням из раздела «Хранение» и добавит сюда как приход — повторный запуск не задвоит, только обновит суммы, если они изменились</div>
           </div>
-          <button class="btn btn-accent" onclick="generateStorageIncome()">📥 Подтянуть приход по хранению</button>
+          <button class="btn btn-accent" id="ddsStorageIncomeBtn" onclick="generateStorageIncome()">📥 Подтянуть приход по хранению</button>
         </div>
         <div class="panel" style="padding:20px;margin-bottom:18px">
           <div class="eyebrow" style="margin-bottom:10px">Счёт клиенту за период</div>
@@ -1259,19 +1263,19 @@
   </div>
 </dialog>
 
-<script src="js/01-core.js?v=20261212-sidebar-links"></script>
+<script src="js/01-core.js?v=20261212-faster-section-start"></script>
 <script src="js/02-inventory.js?v=20261207-wb-stock-opt-out"></script>
 <script src="js/03-clients-storage.js?v=20261208-marketplace-credentials"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
 <script src="js/05-fbs.js?v=20261211-fbs-supply-checkbox"></script>
 <script src="js/06-outbound-boxes.js?v=20261122c"></script>
-<script src="js/07-dds-billing.js?v=20261212-dds-client-day-cell"></script>
+<script src="js/07-dds-billing.js?v=20261212-faster-section-start"></script>
 <script src="js/08-warehouses-consumables.js?v=20261122c"></script>
 <script src="js/09-returns-journal.js?v=20261127-wb-stock-integrity"></script>
 <script src="js/10-kits-company-settings.js?v=20261212-sidebar-links"></script>
 <script src="js/11-stocktake.js?v=20261122c"></script>
 <script src="js/12-supplies.js?v=20261204-excel-variants"></script>
-<script src="js/13-employees-auth.js?v=20261212-sidebar-direct-start"></script>
+<script src="js/13-employees-auth.js?v=20261212-faster-section-start"></script>
 <script src="js/14-load-from-supabase.js?v=20261208-ozon-stock-transfer"></script>
 <script src="js/16-delivery-speed.js?v=20261122c"></script>
 <script src="js/17-ozon-products.js?v=20261122c"></script>
@@ -1279,6 +1283,6 @@
 <script src="js/19-ozon-fbs.js?v=20261210-ozon-product-scan"></script>
 <script src="js/20-wb-fbo.js?v=20261130-wb-fbo-packages"></script>
 <script src="js/21-staff-menu.js?v=20261211-sidebar-icons"></script>
-<script src="js/15-init.js?v=20261212-sidebar-links"></script>
+<script src="js/15-init.js?v=20261212-faster-section-start"></script>
 </body>
 </html>

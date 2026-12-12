@@ -58,21 +58,9 @@ async function resolveCurrentEmployeeAndEnter(sessionUser){
   if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
   setStaffMenuAccount(await menuUser);
   prepareStaffApp(mapped);
-  const opensRequestedTab = canOpenSidebarTab(requestedSidebarTab());
-  if(opensRequestedTab){
-    document.getElementById('loginFormWrap').style.display = 'none';
-    document.getElementById('loginLoading').style.display = 'block';
-  }else{
-    showStaffApp();
-  }
-  applyNavPermissions();
-  try{
-    await loadStaffData();
-  }finally{
-    if(opensRequestedTab && currentUser===mapped){
-      showStaffApp();
-    }
-  }
+  loadStaffData();
+  openInitialStaffTab();
+  showStaffApp();
 }
 async function attemptLogin(){
   const loginRaw = document.getElementById('loginInput').value.trim();
@@ -104,9 +92,12 @@ async function attemptLogin(){
 }
 async function logout(){
   currentUser = null;
+  staffSectionLoads = null;
+  sidebarLoadingStatus.remove();
   setStaffMenuAccount(null);
   closeMobileSidebar();
   document.querySelectorAll('.nav-item[data-tab],.section').forEach(element=>{
+    element.classList.remove('sidebar-loading');
     element.classList.toggle('active',element.dataset.tab==='inventory' || element.id==='tab-inventory');
   });
   stopRealtime();
