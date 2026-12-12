@@ -611,17 +611,18 @@ function loadStaffData(){
   const tochkaLoaded = loadTochkaSettings();
   const warehousesLoaded = loadWarehouses();
   const companyLoaded = loadCompanySettings();
+  const employeesLoaded = loadEmployees();
   const inventoryLoaded = loadInventory();
   const fbsLoaded = loadActiveFbsOrders();
   const storageHistory = trackStaffLoad([loadStorageHistory()]);
   const all = trackStaffLoad([clientsLoaded, ddsLoaded, tochkaLoaded, warehousesLoaded, companyLoaded,
-    inventoryLoaded, fbsLoaded, loadEmployees(), loadInventoryBarcodes(), loadMovementLog(),
+    inventoryLoaded, fbsLoaded, employeesLoaded, loadInventoryBarcodes(), loadMovementLog(),
     loadWriteOffLog(), loadReceivingLog(), loadSupplies(), loadOutboundSupplies(), loadOutboundBoxes(),
     loadBoxSizes(), loadKizScans(), loadOzonOrders(), loadOzonOffers(), loadFbsTariffs(),
     loadStocktakes(), loadConsumables(), loadKitComponents(), loadReturns()]);
   const sections = new Map([
     ['dashboard',trackStaffLoad([clientsLoaded])],
-    ['dds',trackStaffLoad([clientsLoaded,ddsLoaded,tochkaLoaded,warehousesLoaded,companyLoaded])],
+    ['dds',trackStaffLoad([clientsLoaded,ddsLoaded,tochkaLoaded,warehousesLoaded,companyLoaded,employeesLoaded])],
     ['storage',trackStaffLoad([all.done,storageHistory.done])],
   ]);
   staffSectionLoads = {all,sections,storageHistory};

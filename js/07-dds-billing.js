@@ -1,5 +1,6 @@
 // ---------- DDS (движение денежных средств) ----------
 const MANUAL_DDS_PREFIX = 'DDS-';
+const DDS_PAYROLL_CATEGORIES = new Set(['Зарплата сотрудникам', 'ФОТ склада', 'ФОТ администрации', 'ФОТ отдела продаж']);
 async function loadDdsEntries(){
   const { data, error } = await sb.from('dds_entries').select('*').order('date',{ascending:false}).limit(50000);
   if(error){ console.error(error); return; }
@@ -9,7 +10,7 @@ function mapDdsEntry(d){
   return {
     id:d.id, type:d.type, category:d.category, amount:Number(d.amount), description:d.description||'',
     clientId:d.client_id, clientName:d.client_name||'', date:d.date, warehouseId:d.warehouse_id||'MAIN', createdAt:d.created_at,
-    employeeName:d.employee_name||''
+    employeeName:d.employee_name||'', payeeEmployeeId:d.payee_employee_id||null, payeeEmployeeName:d.payee_employee_name||''
   };
 }
 function updateDdsCategoryOptions(){
@@ -103,10 +104,10 @@ async function createDdsEntry(button){
   }catch(error){ console.error(error); toast('Не удалось сохранить операцию в базе'); }
   finally{ button.disabled = false; }
 }
-async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,description}){
+async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,description,payee}){
   const client = clients.find(c=>c.id===clientId);
   const row = {id:MANUAL_DDS_PREFIX+crypto.randomUUID(),type,category,amount,description,client_id:client?.id||null,client_name:client?.name||null,
-    date,warehouse_id:myWarehouseId()||warehouseId||'MAIN',employee_id:currentUser?.id||null,employee_name:currentUser?.name||null};
+    date,warehouse_id:myWarehouseId()||warehouseId||'MAIN',employee_id:currentUser?.id||null,employee_name:currentUser?.name||null,...payee};
   const {error} = await sb.from('dds_entries').insert(row);
   if(error) throw error;
   const entry = mapDdsEntry({...row,created_at:new Date().toISOString()});
@@ -115,20 +116,27 @@ async function saveDdsEntry({type,category,amount,date,clientId,warehouseId,desc
   toast(`${type==='income'?'Приход':'Расход'} добавлен: ${amount.toFixed(2)} ₽`);
   return entry;
 }
-async function writeDdsManualEntry(query, entry){
+async function writeDdsManualEntry(query, entry, checkPayee=false){
   if(!hasPermission('dds') || !entry.id.startsWith(MANUAL_DDS_PREFIX) || (myWarehouseId() && entry.warehouseId!==myWarehouseId())){
     throw new Error('Операция недоступна');
   }
   query = query.eq('id',entry.id).eq('amount',entry.amount).eq('category',entry.category).eq('date',entry.date);
   query = entry.warehouseId==='MAIN' ? query.or('warehouse_id.eq.MAIN,warehouse_id.is.null') : query.eq('warehouse_id',entry.warehouseId);
   query = entry.description ? query.eq('description',entry.description) : query.or('description.is.null,description.eq.');
+  if(checkPayee || entry.payeeEmployeeId){
+    query = entry.payeeEmployeeId ? query.eq('payee_employee_id',entry.payeeEmployeeId) : query.is('payee_employee_id',null);
+  }
   const {data,error} = await query.select('id').maybeSingle();
   if(error) throw error;
   if(!data) throw new Error('Операция изменилась. Закройте окно и обновите таблицу');
 }
-async function updateDdsManualEntry(entry, changes){
-  await writeDdsManualEntry(sb.from('dds_entries').update(changes),entry);
+async function updateDdsManualEntry(entry, changes, payee){
+  await writeDdsManualEntry(sb.from('dds_entries').update({...changes,...payee}),entry,!!payee);
   const updated = {...entry,...changes};
+  if(payee){
+    updated.payeeEmployeeId = payee.payee_employee_id;
+    updated.payeeEmployeeName = payee.payee_employee_name || '';
+  }
   const index = ddsEntries.findIndex(row=>row.id===entry.id);
   if(index>=0) ddsEntries[index] = updated;
   else ddsEntries.unshift(updated);
@@ -617,11 +625,16 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   const typeLabel = type=>type==='income'?'Приход':'Расход';
   const fixedType = editing?.type || row.type;
   const label = fixedType ? typeLabel(fixedType) : 'Операции';
+  const payees = employees.filter(employee=>employee.active || employee.id===editing?.payeeEmployeeId);
+  if(editing?.payeeEmployeeId && !payees.some(employee=>employee.id===editing.payeeEmployeeId)){
+    payees.push({id:editing.payeeEmployeeId,name:editing.payeeEmployeeName || 'Сотрудник удалён'});
+  }
+  payees.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
   const categoryOptions = type=>`<option value="">Выберите категорию</option>${[...new Set([editing?.category,...DDS_CATEGORIES[type]].filter(Boolean))].map(category=>
     `<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}`;
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
-    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${row.type?'':typeLabel(entry.type)+' · '}${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
+    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${row.type?'':typeLabel(entry.type)+' · '}${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.payeeEmployeeName ? ' · '+escapeHtml(entry.payeeEmployeeName) : entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
       ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>
       <button type="button" class="btn btn-ghost" style="color:var(--warn)" onclick="confirmDeleteDdsMonthEntry(${rowIndex},${dayIndex},${i})">Удалить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
@@ -632,6 +645,7 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
       ${editing || row.canAdd ? `<div class="dds-month-fields">
         ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required>${categoryOptions(fixedType || 'income')}</select></label>`}
         ${!editing && !row.byClient ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
+        <label hidden>Сотрудник<select class="search" name="payeeId" disabled><option value="">Выберите сотрудника</option>${payees.map(employee=>`<option value="${escapeHtml(employee.id)}" ${employee.id===editing?.payeeEmployeeId?'selected':''}>${escapeHtml(employee.name)}</option>`).join('')}</select></label>
         ${!editing && !warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
         <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" value="${editing?.amount ?? ''}" required autofocus></label>
         <label>Комментарий<input class="search" name="description" value="${escapeHtml(editing?.description)}"></label>
@@ -643,9 +657,25 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
       </div>
     </form>`;
   const form = dialog.querySelector('form');
+  const categorySelect = form.elements.category;
+  const payeeSelect = form.elements.payeeId;
+  const clientSelect = form.elements.clientId;
+  const selectedCategory = ()=>categorySelect ? categorySelect.value : row.category;
+  const updatePayeeField = ()=>{
+    if(!payeeSelect) return;
+    const payroll = DDS_PAYROLL_CATEGORIES.has(selectedCategory());
+    payeeSelect.disabled = payeeSelect.parentElement.hidden = !payroll;
+    payeeSelect.required = payroll && !editing;
+    if(clientSelect) clientSelect.disabled = clientSelect.parentElement.hidden = payroll;
+  };
+  if(categorySelect) categorySelect.onchange = updatePayeeField;
   form.querySelectorAll('[name="type"]').forEach(input=>{
-    input.onchange = ()=>{ form.elements.category.innerHTML = categoryOptions(input.value); };
+    input.onchange = ()=>{
+      categorySelect.innerHTML = categoryOptions(input.value);
+      updatePayeeField();
+    };
   });
+  updatePayeeField();
   if(!dialog.open) dialog.showModal();
   else form.querySelector('[name="amount"]')?.focus();
   form.onsubmit = async event=>{
@@ -665,10 +695,20 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
     dialog.oncancel = event=>event.preventDefault();
     try{
       const description = String(data.get('description')||'').trim();
+      const category = selectedCategory();
+      const employeeId = data.get('payeeId');
+      const payeeEmployee = payees.find(employee=>employee.id===employeeId);
+      let payee;
+      if(payeeEmployee){
+        const name = employeeId===editing?.payeeEmployeeId ? (editing.payeeEmployeeName || payeeEmployee.name) : payeeEmployee.name;
+        payee = {payee_employee_id:employeeId,payee_employee_name:name};
+      }else if(editing?.payeeEmployeeId){
+        payee = {payee_employee_id:null,payee_employee_name:null};
+      }
       const entry = editing
-        ? await updateDdsManualEntry(editing,{category:data.get('category'),amount,description})
-        : await saveDdsEntry({type:fixedType||data.get('type'),category:row.category||data.get('category'),amount,date,
-          clientId:row.clientId||data.get('clientId'),warehouseId:data.get('warehouseId'),description});
+        ? await updateDdsManualEntry(editing,{category,amount,description},payee)
+        : await saveDdsEntry({type:fixedType||data.get('type'),category,amount,date,
+          clientId:row.clientId||data.get('clientId'),warehouseId:data.get('warehouseId'),description,payee});
       dialog.close();
       if(ddsMonthReport===report){
         if(editing) report.entries = report.entries.map(existing=>existing.id===editing.id ? entry : existing);
@@ -696,7 +736,7 @@ function confirmDeleteDdsMonthEntry(rowIndex,dayIndex,entryIndex){
   const cancel = document.getElementById('ddsMonthDeleteCancel');
   const confirm = document.getElementById('ddsMonthDeleteConfirm');
   document.getElementById('ddsMonthDeleteEntry').textContent = [entry.date.split('-').reverse().join('.'),
-    entry.clientName, entry.category, ddsMonthAmount.format(entry.amount)+' ₽', entry.description].filter(Boolean).join(' · ');
+    entry.payeeEmployeeName || entry.clientName, entry.category, ddsMonthAmount.format(entry.amount)+' ₽', entry.description].filter(Boolean).join(' · ');
   prompt.textContent = 'Шаг 1 из 2. Продолжить удаление этой операции?';
   message.hidden = true;
   confirm.textContent = 'Продолжить';
