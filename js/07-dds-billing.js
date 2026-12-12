@@ -574,9 +574,11 @@ function renderDdsMonthGrid(){
       const client = received || spent;
       const expanded = expandedDdsMonthClients.has(key);
       const net = income.map((_,i)=>(received?.amounts[i]||0)-(spent?.amounts[i]||0));
+      const index = report.rows.push({...client,type:null,
+        entries:net.map((_,i)=>[...(received?.entries[i]||[]), ...(spent?.entries[i]||[])])})-1;
       const header = `<button type="button" class="dds-month-client-toggle" data-client-key="${escapeHtml(key)}"
         aria-expanded="${expanded}" onclick="toggleDdsMonthClient(this)"><span aria-hidden="true">${expanded?'▾':'▸'}</span>${escapeHtml(client.label)}</button>`;
-      return `<tr class="dds-month-client"><th scope="row">${header}</th>${net.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" aria-label="${escapeHtml('Показать приход и расход · '+client.label+' · '+(i+1)+'.'+month.slice(5))}" onclick="this.closest('tr').querySelector('[data-client-key]').click()">${money(amount)}</button></td>`).join('')}${endCells(net)}</tr>` + (expanded
+      return `<tr class="dds-month-client"><th scope="row">${header}</th>${net.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" aria-label="${escapeHtml('Операции · '+client.label+' · '+(i+1)+'.'+month.slice(5)+' · '+(amount?money(amount)+' ₽':'нет суммы'))}" onclick="openDdsMonthCell(${index},${i})">${money(amount)}</button></td>`).join('')}${endCells(net)}</tr>` + (expanded
         ? [['income',received,'Приход'],['expense',spent,'Расход']].map(([type,row,childLabel])=>
             detail(row || {...client,type,amounts:income.map(()=>0),entries:income.map(()=>[])},childLabel)).join('')
         : '');
@@ -606,20 +608,28 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   if(!row || !hasPermission('dds')) return;
   const date = report.month+'-'+String(dayIndex+1).padStart(2,'0');
   const entries = row.entries[dayIndex];
+  if(!entries) return;
   const editing = entries[editIndex];
   if(editing && !editing.id.startsWith(MANUAL_DDS_PREFIX)) return;
   const dialog = document.getElementById('ddsMonthCellDialog');
   const warehouse = myWarehouseId();
-  const categoryOptions = [...new Set([editing?.category,...DDS_CATEGORIES[row.type]].filter(Boolean))];
-  const label = row.type==='income'?'Приход':'Расход';
+  const typeLabel = type=>type==='income'?'Приход':'Расход';
+  const fixedType = editing?.type || row.type;
+  const label = fixedType ? typeLabel(fixedType) : 'Операции';
+  const categoryOptions = type=>`<option value="">Выберите категорию</option>${[...new Set([editing?.category,...DDS_CATEGORIES[type]].filter(Boolean))].map(category=>
+    `<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}`;
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
-    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
+    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${row.type?'':typeLabel(entry.type)+' · '}${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
       ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>
       <button type="button" class="btn btn-ghost" style="color:var(--warn)" onclick="confirmDeleteDdsMonthEntry(${rowIndex},${dayIndex},${i})">Удалить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
+      ${!fixedType && row.canAdd ? `<div class="dds-month-types" role="group" aria-label="Тип операции">
+        <label><input type="radio" name="type" value="income" checked> Приход</label>
+        <label><input type="radio" name="type" value="expense"> Расход</label>
+      </div>` : ''}
       ${editing || row.canAdd ? `<div class="dds-month-fields">
-        ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required><option value="">Выберите категорию</option>${categoryOptions.map(category=>`<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}</select></label>`}
+        ${row.category && !editing ? '' : `<label>Категория<select class="search" name="category" required>${categoryOptions(fixedType || 'income')}</select></label>`}
         ${!editing && !row.byClient ? `<label>Клиент<select class="search" name="clientId"><option value="">Без клиента</option>${clients.map(client=>`<option value="${escapeHtml(client.id)}">${escapeHtml(client.name)}</option>`).join('')}</select></label>` : ''}
         ${!editing && !warehouse && warehouses.length ? `<label>Склад<select class="search" name="warehouseId">${ddsWarehouseOptions()}</select></label>` : ''}
         <label>Сумма, ₽<input class="search" name="amount" inputmode="decimal" value="${editing?.amount ?? ''}" required autofocus></label>
@@ -632,6 +642,9 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
       </div>
     </form>`;
   const form = dialog.querySelector('form');
+  form.querySelectorAll('[name="type"]').forEach(input=>{
+    input.onchange = ()=>{ form.elements.category.innerHTML = categoryOptions(input.value); };
+  });
   if(!dialog.open) dialog.showModal();
   else form.querySelector('[name="amount"]')?.focus();
   form.onsubmit = async event=>{
@@ -646,14 +659,14 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
       return;
     }
     message.hidden = true;
-    const buttons = [...form.querySelectorAll('button')];
-    buttons.forEach(button=>{ button.disabled = true; });
+    const controls = form.querySelectorAll('button,[name="type"]');
+    controls.forEach(control=>{ control.disabled = true; });
     dialog.oncancel = event=>event.preventDefault();
     try{
       const description = String(data.get('description')||'').trim();
       const entry = editing
         ? await updateDdsManualEntry(editing,{category:data.get('category'),amount,description})
-        : await saveDdsEntry({type:row.type,category:row.category||data.get('category'),amount,date,
+        : await saveDdsEntry({type:fixedType||data.get('type'),category:row.category||data.get('category'),amount,date,
           clientId:row.clientId||data.get('clientId'),warehouseId:data.get('warehouseId'),description});
       dialog.close();
       if(ddsMonthReport===report){
@@ -667,7 +680,7 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
       message.hidden = false;
     }finally{
       dialog.oncancel = null;
-      buttons.forEach(button=>{ button.disabled = false; });
+      controls.forEach(control=>{ control.disabled = false; });
     }
   };
 }
