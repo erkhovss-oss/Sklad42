@@ -173,18 +173,16 @@ function packInjectDom(){
   if(document.getElementById('tab-packing')) return;
   const nav = document.querySelector('.nav-item[data-tab="ozon"]');
   if(nav){
-    const el = document.createElement('div');
-    el.className = 'nav-item'; el.dataset.tab = 'packing';
+    const el = document.createElement('a');
+    el.className = 'nav-item'; el.dataset.tab = 'packing'; el.href = '#view=packing';
     el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Задания на упаковку</span>';
-    el.addEventListener('click', ()=>{ switchTab('packing'); closeMobileSidebar(); });
     nav.after(el);
   }
   const navK = document.querySelector('.nav-item[data-tab="portal-kiz"]');
   if(navK){
-    const el = document.createElement('div');
-    el.className = 'nav-item'; el.dataset.tab = 'portal-pack'; el.style.display = 'none';
+    const el = document.createElement('a');
+    el.className = 'nav-item'; el.dataset.tab = 'portal-pack'; el.href = '#view=portal-pack'; el.style.display = 'none';
     el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-box"></use></svg><span class="nav-label">Задания на упаковку</span>';
-    el.addEventListener('click', ()=>{ switchTab('portal-pack'); closeMobileSidebar(); });
     navK.after(el);
   }
   const host = document.getElementById('tab-portal-kiz');
@@ -628,10 +626,9 @@ function kizDupInjectDom(){
   if(!after) return;
   const navAfter = document.querySelector('.nav-item[data-tab="packing"]') || document.querySelector('.nav-item[data-tab="ozon"]');
   if(navAfter){
-    const el = document.createElement('div');
-    el.className = 'nav-item'; el.dataset.tab = 'kizdup';
+    const el = document.createElement('a');
+    el.className = 'nav-item'; el.dataset.tab = 'kizdup'; el.href = '#view=kizdup';
     el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-copy"></use></svg><span class="nav-label">Дубль КИЗ</span>';
-    el.addEventListener('click', ()=>{ switchTab('kizdup'); closeMobileSidebar(); });
     navAfter.after(el);
   }
   const s = document.createElement('section');
@@ -868,10 +865,9 @@ function helpInjectDom(){
   if(!after) return;
   const navAfter = document.querySelector('.nav-item[data-tab="kizdup"]') || document.querySelector('.nav-item[data-tab="packing"]');
   if(navAfter){
-    const el = document.createElement('div');
-    el.className = 'nav-item'; el.dataset.tab = 'help';
+    const el = document.createElement('a');
+    el.className = 'nav-item'; el.dataset.tab = 'help'; el.href = '#view=help';
     el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-help"></use></svg><span class="nav-label">Справочник</span>';
-    el.addEventListener('click', ()=>{ switchTab('help'); closeMobileSidebar(); });
     navAfter.after(el);
   }
   const s = document.createElement('section');
@@ -900,10 +896,9 @@ function prSettingsInjectDom(){
   if(!after) return;
   const navAfter = document.querySelector('.nav-item[data-tab="help"]') || document.querySelector('.nav-item[data-tab="kizdup"]') || document.querySelector('.nav-item[data-tab="packing"]');
   if(navAfter){
-    const el = document.createElement('div');
-    el.className = 'nav-item'; el.dataset.tab = 'prsettings';
+    const el = document.createElement('a');
+    el.className = 'nav-item'; el.dataset.tab = 'prsettings'; el.href = '#view=prsettings';
     el.innerHTML = '<svg class="nav-icon" aria-hidden="true" focusable="false"><use href="#nav-icon-printer"></use></svg><span class="nav-label">Настройки печати</span>';
-    el.addEventListener('click', ()=>{ switchTab('prsettings'); closeMobileSidebar(); });
     navAfter.after(el);
   }
   const s = document.createElement('section');

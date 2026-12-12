@@ -8,12 +8,13 @@ async function enterClientPortal(token){
     return false;
   }
   portalToken = token;
+  if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
   inventory = (data.inventory||[]).map(i=>({...i, client: data.client.name}));
   clientViewMode = { id: data.client.id, name: data.client.name, pricePerLiter: data.client.pricePerLiter||0 };
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appRoot').style.display = 'flex';
   document.querySelectorAll('.nav-item[data-tab]').forEach(el=>{
-    el.style.display = (el.dataset.tab==='inventory' || el.dataset.tab==='portal-supplies' || el.dataset.tab==='portal-kiz' || el.dataset.tab==='portal-pack') ? '' : 'none';
+    el.style.display = PORTAL_SIDEBAR_TABS.has(el.dataset.tab) ? '' : 'none';
   });
   const groupLabel = document.querySelector('.nav-group-label');
   if(groupLabel) groupLabel.textContent = 'Личный кабинет';
@@ -33,7 +34,8 @@ async function enterClientPortal(token){
   const sub = document.querySelector('#tab-inventory .page-head p');
   if(sub) sub.textContent = 'Только просмотр';
   renderPortalStorageStats();
-  switchTab('inventory');
+  const requestedTab = requestedSidebarTab();
+  switchTab(canOpenSidebarTab(requestedTab) ? requestedTab : 'inventory');
   renderInventory();
   renderPortalSupplyDraftRows();
   await loadPortalSupplies();
@@ -619,10 +621,13 @@ async function loadStaffData(){
     try{ savedTab = localStorage.getItem('sklad42_active_tab:'+staffMenuAccountId); }catch(e){}
   }
   const validTabs = ['inventory','clients','storage','supplies','employees'];
-  if(savedTab && validTabs.includes(savedTab) && savedTab!=='inventory' && !staffMenuPreferences.hidden.includes(savedTab) && hasPermission(savedTab) && isTabActive('tab-inventory')){
+  const requestedTab = requestedSidebarTab();
+  applyNavPermissions();
+  if(canOpenSidebarTab(requestedTab)){
+    switchTab(requestedTab);
+  }else if(savedTab && validTabs.includes(savedTab) && savedTab!=='inventory' && !staffMenuPreferences.hidden.includes(savedTab) && hasPermission(savedTab) && isTabActive('tab-inventory')){
     switchTab(savedTab);
   }
-  applyNavPermissions();
   startRealtime();
 }
 async function initApp(){
