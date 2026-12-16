@@ -197,7 +197,7 @@ function openInventoryMerge(key){
     if(inventoryMergeBusy)return;
     const [t,f]=chosen(),q=qty(),mode=el('mergeMode').value,cell=el('mergeCell').value;
     if(!Number.isSafeInteger(q)||q<0||(mode==='manual'&&!el('mergeManual').value.trim())){el('mergeError').textContent='Укажите целое неотрицательное количество';return;}
-    if(!await customConfirm('Объединить '+f.sku+' в '+t.sku+'? Итог: '+q+' шт. Корректировка: '+(q-t.qty-f.qty)+' шт.'))return;
+    if(!window.confirm('Объединить '+f.sku+' в '+t.sku+'? Итог: '+q+' шт. Корректировка: '+(q-t.qty-f.qty)+' шт.'))return;
     inventoryMergeBusy=true;el('mergeSubmit').disabled=true;el('mergeError').textContent='';
     try{
       const {data,error}=await sb.rpc('merge_inventory_cards',{p_client:t.client,p_warehouse:t.warehouseId||'MAIN',p_target_sku:t.sku,p_target_size:t.size||'',p_source_sku:f.sku,p_source_size:f.size||'',p_target_qty:t.qty,p_source_qty:f.qty,p_mode:mode,p_manual_qty:mode==='manual'?q:null,p_cell:cell===''?null:Number(cell)});
