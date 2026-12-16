@@ -3184,8 +3184,11 @@ async function previewThermalInfoCard(){
       <div style="font-size:${ptPx(8)}px;font-weight:bold;margin-bottom:${mmPx(1.2)}px;line-height:1.2">${nameHtml}</div>
       <table style="width:100%;font-size:${ptPx(6.5)}px;border-collapse:collapse;table-layout:fixed">
         ${pi.cell?`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Ячейка</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(String(pi.cell))}</td></tr>`:''}
+          ${pi.color?`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Цвет</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(pi.color)}</td></tr>`:''}
+          ${pi.size?`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Размер</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(pi.size)}</td></tr>`:''}
         <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Артикул</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(o.article||'')}</td></tr>
-        <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${o.barcode||'—'}</td></tr>
+        <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Осн. ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(pi.mainBarcode||'—')}</td></tr>
+          ${pi.extraBarcodes.map(b=>`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Доп. ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(b)}</td></tr>`).join('')}
       </table>
     </div>
   `;
@@ -3231,7 +3234,7 @@ async function printAllFbsStickersToThermalPrinterImpl(){
     const key = o.clientId + '::' + (o.barcode || o.article || String(o.orderId));
     if(!groups[key]){
       const pi = findLocalProductInfo(o);
-      groups[key] = { name:pi.name, article:o.article, size:pi.size, barcode:o.barcode, color:pi.color, cell:pi.cell, clientId:o.clientId, clientName:o.clientName, orders:[] };
+      groups[key] = { name:pi.name, article:o.article, size:pi.size, barcode:o.barcode, mainBarcode:pi.mainBarcode, extraBarcodes:pi.extraBarcodes, color:pi.color, cell:pi.cell, clientId:o.clientId, clientName:o.clientName, orders:[] };
     }
     groups[key].orders.push(o);
   });
@@ -3295,7 +3298,8 @@ async function printAllFbsStickersToThermalPrinterImpl(){
           ${g.color?`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Цвет</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(g.color)}</td></tr>`:''}
           ${g.size?`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Размер</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(g.size)}</td></tr>`:''}
           <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Артикул</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(g.article||'')}</td></tr>
-          <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${g.barcode||'—'}</td></tr>
+          <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Осн. ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(g.mainBarcode||'—')}</td></tr>
+          ${g.extraBarcodes.map(b=>`<tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Доп. ШК</td><td style="font-weight:bold;word-break:break-all;padding:${mmPx(0.4)}px 0">${escapeHtml(b)}</td></tr>`).join('')}
           <tr><td style="color:#666;white-space:nowrap;width:32%;padding:${mmPx(0.4)}px ${mmPx(1.2)}px ${mmPx(0.4)}px 0">Заказов</td><td style="font-weight:bold;padding:${mmPx(0.4)}px 0">${g.orders.length}</td></tr>
         </table>
       </div>
@@ -3324,7 +3328,7 @@ function printAllFbsStickers(){
     const key = o.clientId + '::' + (o.barcode || o.article || String(o.orderId));
     if(!groups[key]){
       const pi = findLocalProductInfo(o);
-      groups[key] = { name:pi.name, article:o.article, size:pi.size, barcode:o.barcode, color:pi.color, cell:pi.cell, clientId:o.clientId, clientName:o.clientName, orders:[] };
+      groups[key] = { name:pi.name, article:o.article, size:pi.size, barcode:o.barcode, mainBarcode:pi.mainBarcode, extraBarcodes:pi.extraBarcodes, color:pi.color, cell:pi.cell, clientId:o.clientId, clientName:o.clientName, orders:[] };
     }
     groups[key].orders.push(o);
   });
@@ -3383,7 +3387,8 @@ function printAllFbsStickers(){
                 ${g.color?`<tr><td class="label-cell">Цвет</td><td class="value-cell">${escapeHtml(g.color)}</td></tr>`:''}
                 ${g.size?`<tr><td class="label-cell">Размер</td><td class="value-cell">${escapeHtml(g.size)}</td></tr>`:''}
                 <tr><td class="label-cell">Артикул</td><td class="value-cell">${escapeHtml(g.article||'')}</td></tr>
-                <tr><td class="label-cell">ШК</td><td class="value-cell">${g.barcode||'—'}</td></tr>
+                <tr><td class="label-cell">Осн. ШК</td><td class="value-cell">${escapeHtml(g.mainBarcode||'—')}</td></tr>
+          ${g.extraBarcodes.map(b=>`<tr><td class="label-cell">Доп. ШК</td><td class="value-cell">${escapeHtml(b)}</td></tr>`).join('')}
                 <tr><td class="label-cell">Заказов</td><td class="value-cell">${g.orders.length}</td></tr>
               </table>
             </div>
@@ -3419,12 +3424,19 @@ function timeAgoRu(isoString){
   return `${days} дн назад`;
 }
 function findLocalProductInfo(order){
-  const item = order.barcode ? inventory.find(i=>i.barcode===order.barcode && i.client===order.clientName) : null;
+  const client = order.clientName;
+  const item = client && order.barcode ? findInventoryItemByBarcode(order.barcode, client) : null;
+  const mainBarcode = String((item && item.barcode) || order.barcode || '');
+  const extraBarcodes = item ? [...new Set(inventoryBarcodes
+    .filter(b=>b.clientName===item.client && b.sku===item.sku && (b.size||'')===(item.size||''))
+    .map(b=>String(b.barcode||'').trim())
+    .filter(b=>b && b!==mainBarcode))] : [];
   return {
     name: (item && item.name) || order.name || order.article || '',
     color: (item && item.color) || '',
-    size: order.size || (item && item.size) || '',
-    cell: (item && item.cell) || null
+    size: (item && item.size) || order.size || '',
+    cell: (item && item.cell) || null,
+    mainBarcode, extraBarcodes
   };
 }
 function findLocalColor(order){
@@ -3907,10 +3919,12 @@ function printFbsSticker(orderId){
           <div class="qty">1 шт.</div>
           <div class="name">${escapeHtml(pi.name)}</div>
           <table>
+            ${pi.cell?`<tr><td class="label-cell">Ячейка</td><td class="value-cell">${escapeHtml(String(pi.cell))}</td></tr>`:''}
             ${pi.color?`<tr><td class="label-cell">Цвет</td><td class="value-cell">${escapeHtml(pi.color)}</td></tr>`:''}
             ${pi.size?`<tr><td class="label-cell">Размер</td><td class="value-cell">${escapeHtml(pi.size)}</td></tr>`:''}
             <tr><td class="label-cell">Артикул</td><td class="value-cell">${escapeHtml(order.article||'')}</td></tr>
-            <tr><td class="label-cell">ШК</td><td class="value-cell">${order.barcode||'—'}</td></tr>
+            <tr><td class="label-cell">Осн. ШК</td><td class="value-cell">${escapeHtml(pi.mainBarcode||'—')}</td></tr>
+          ${pi.extraBarcodes.map(b=>`<tr><td class="label-cell">Доп. ШК</td><td class="value-cell">${escapeHtml(b)}</td></tr>`).join('')}
             <tr><td class="label-cell">Заказов</td><td class="value-cell">1</td></tr>
           </table>
         </div>
