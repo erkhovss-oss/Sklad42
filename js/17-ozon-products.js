@@ -17,12 +17,23 @@ function ozonLinkFor(clientName, offerId){
 }
 // Товар в остатках для заказа Ozon: сначала по связке артикула, потом как раньше
 function ozonItemForOrder(order){
-  const link = ozonLinkFor(order.clientName, order.article);
-  if(link){
-    const it = findInventoryItem(link.invSku, order.clientName, link.invSize);
-    if(it) return it;
+  const normSize=v=>{const s=String(v??'').trim();return s==='0'?'':s;};
+  const resolve=(sku,size)=>{
+    if(!sku)return null;
+    const rows=inventory.filter(i=>i.client===order.clientName&&i.sku===sku&&(i.warehouseId||'MAIN')!=='BRAK'&&normSize(i.size)===normSize(size));
+    const exact=rows.filter(i=>(i.size||'')===(size||''));
+    const candidates=exact.length?exact:rows;
+    const wh=order.warehouseId||'MAIN';
+    const local=candidates.filter(i=>(i.warehouseId||'MAIN')===wh);
+    return local.length===1?local[0]:local.length>1?null:candidates.length===1?candidates[0]:null;
+  };
+  const link=ozonLinkFor(order.clientName,order.article);
+  if(link)return resolve(link.invSku,link.invSize);
+  if(order.barcode){
+    const it=findInventoryItemByBarcode(order.barcode,order.clientName,order.warehouseId||'MAIN');
+    if(it&&(it.warehouseId||'MAIN')!=='BRAK')return it;
   }
-  return order.barcode ? findInventoryItemByBarcode(order.barcode, order.clientName) : findInventoryItem(order.article, order.clientName, order.size||'');
+  return resolve(order.article,order.size||'');
 }
 function ozonLinkStats(client){
   const mine = ozonOffers.filter(o=>o.clientName===client.name);
