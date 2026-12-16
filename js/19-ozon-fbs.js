@@ -198,13 +198,16 @@ function renderOzonBody(){
   if(grouped) for(const o of rows){if(!groups.has(o.clientId))groups.set(o.clientId,[]);groups.get(o.clientId).push(o);}
   const groupHtml = [...groups.entries()].sort((a,b)=>String(a[1][0].clientName||'').localeCompare(String(b[1][0].clientName||''),'ru')).map(([cid,mine])=>{
     const arg=escapeHtml(JSON.stringify(String(cid)));
+    const expanded=ozExpandedClientGroups.has(ozonView+'::'+cid);
     const picked=mine.filter(o=>o.pickedAt).length;
     const ready=mine.filter(o=>o.status==='awaiting_deliver');
     const label=ozonView==='ship'?'Собрано '+picked+' из '+mine.length:'Отправлений: '+new Set(mine.map(o=>o.postingNumber)).size;
-    return `<section class="panel" style="padding:14px;margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div><div style="font-size:17px;font-weight:700">${escapeHtml(mine[0].clientName||'Клиент Ozon')}</div><div style="font-size:13px;color:var(--ink-soft)">${label}</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="ozOpenClientGroup(${arg})">Открыть клиента</button><button class="btn btn-accent" onclick="ozOpenClientGroup(${arg},true)" ${ozonView==='ship'&&picked===mine.length?'disabled':''}>🎯 Сборка</button>${ozonView==='ship'?`<button class="btn btn-primary" onclick="ozCloseShipment(${arg})" ${!ready.length||mine.some(o=>!o.pickedAt)?'disabled':''}>📦 Закрыть отгрузку (акт)</button>`:''}</div></div>${mine.map(rowHtml).join('')}</section>`;
+    return `<section class="panel" style="padding:14px;margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px"><button type="button" class="btn btn-ghost" style="text-align:left;justify-content:flex-start;gap:10px" aria-expanded="${expanded}" onclick="ozToggleClientGroup(${arg})"><span aria-hidden="true">${expanded?'▼':'▶'}</span><span><span style="display:block;font-size:17px;font-weight:700">${escapeHtml(mine[0].clientName||'Клиент Ozon')}</span><span style="display:block;font-size:13px;color:var(--ink-soft)">${label}</span></span></button><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-accent" onclick="ozOpenClientGroup(${arg},true)" ${ozonView==='ship'&&picked===mine.length?'disabled':''}>🎯 Сборка</button>${ozonView==='ship'?`<button class="btn btn-primary" onclick="ozCloseShipment(${arg})" ${!ready.length||mine.some(o=>!o.pickedAt)?'disabled':''}>📦 Закрыть отгрузку (акт)</button>`:''}</div></div>${expanded?mine.map(rowHtml).join(''):''}</section>`;
   }).join('');
   wrap.innerHTML = ozTabsHtml() + toolbar + (rows.length ? (grouped?groupHtml:rows.map(rowHtml).join('')) : `<div class="panel empty">Здесь пока пусто</div>`) + pager;
 }
+const ozExpandedClientGroups=new Set();
+function ozToggleClientGroup(cid){const key=ozonView+'::'+cid;if(ozExpandedClientGroups.has(key))ozExpandedClientGroups.delete(key);else ozExpandedClientGroups.add(key);renderOzonBody();}
 function ozOpenAllClients(){const sel=document.getElementById('ozonClientSelect');if(sel){sel.value='';ozSel=new Set();renderOzonBody();}}
 function ozOpenClientGroup(cid,scan=false){
   const sel=document.getElementById('ozonClientSelect');
