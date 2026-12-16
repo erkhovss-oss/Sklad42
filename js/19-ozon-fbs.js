@@ -156,7 +156,7 @@ function renderOzonBody(){
     toolbar = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
       ${ozPickChipHtml()}
       <button class="btn btn-accent" onclick="ozEnterScan('ship')" ${rows.some(o=>!o.pickedAt)?'':'disabled'} title="Сканер: товар → отметка «собран» + этикетка на принтер">🎯 Режим сборки (сканер)</button>
-      <button class="btn btn-primary" onclick="ozCloseShipment()" ${total?'':'disabled'}>📦 Закрыть отгрузку (акт)</button>
+      ${ozClientFilter()?'<button class="btn btn-ghost" onclick="ozOpenAllClients()">Все клиенты</button>':''}
       <button class="btn btn-ghost" onclick="ozPrintLabelsThermal()" ${total?'':'disabled'}>🖨️ ${ozSel.size?`На принтер — выбранные (${ozSel.size})`:'На принтер (QZ Tray)'}</button>
       <button class="btn btn-ghost" onclick="ozPrintLabels()" ${total?'':'disabled'}>📄 Этикетки PDF${ozSel.size?` (${ozSel.size})`:''}</button>
       <button class="btn btn-ghost" style="padding:6px 10px;font-size:12px" onclick="forgetQzPrinter()" title="Выбрать другой принтер при следующей печати">⚙️ Сменить принтер</button>
@@ -193,7 +193,24 @@ function renderOzonBody(){
       </div>
     </div>`;
   };
-  wrap.innerHTML = ozTabsHtml() + toolbar + (rows.length ? rows.map(rowHtml).join('') : `<div class="panel empty">Здесь пока пусто</div>`) + pager;
+  const grouped = ['new','ship'].includes(ozonView);
+  const groups = new Map();
+  if(grouped) for(const o of rows){if(!groups.has(o.clientId))groups.set(o.clientId,[]);groups.get(o.clientId).push(o);}
+  const groupHtml = [...groups.entries()].sort((a,b)=>String(a[1][0].clientName||'').localeCompare(String(b[1][0].clientName||''),'ru')).map(([cid,mine])=>{
+    const arg=escapeHtml(JSON.stringify(String(cid)));
+    const picked=mine.filter(o=>o.pickedAt).length;
+    const ready=mine.filter(o=>o.status==='awaiting_deliver');
+    const label=ozonView==='ship'?'Собрано '+picked+' из '+mine.length:'Отправлений: '+new Set(mine.map(o=>o.postingNumber)).size;
+    return `<section class="panel" style="padding:14px;margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div><div style="font-size:17px;font-weight:700">${escapeHtml(mine[0].clientName||'Клиент Ozon')}</div><div style="font-size:13px;color:var(--ink-soft)">${label}</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="ozOpenClientGroup(${arg})">Открыть клиента</button><button class="btn btn-accent" onclick="ozOpenClientGroup(${arg},true)" ${ozonView==='ship'&&picked===mine.length?'disabled':''}>🎯 Сборка</button>${ozonView==='ship'?`<button class="btn btn-primary" onclick="ozCloseShipment(${arg})" ${!ready.length||mine.some(o=>!o.pickedAt)?'disabled':''}>📦 Закрыть отгрузку (акт)</button>`:''}</div></div>${mine.map(rowHtml).join('')}</section>`;
+  }).join('');
+  wrap.innerHTML = ozTabsHtml() + toolbar + (rows.length ? (grouped?groupHtml:rows.map(rowHtml).join('')) : `<div class="panel empty">Здесь пока пусто</div>`) + pager;
+}
+function ozOpenAllClients(){const sel=document.getElementById('ozonClientSelect');if(sel){sel.value='';ozSel=new Set();renderOzonBody();}}
+function ozOpenClientGroup(cid,scan=false){
+  const sel=document.getElementById('ozonClientSelect');
+  if(!sel||![...sel.options].some(o=>o.value===cid)){toast('Клиент не найден в фильтре Ozon');return;}
+  sel.value=cid;ozSel=new Set();
+  if(scan)ozEnterScan(ozonView);else renderOzonBody();
 }
 function ozToggleSel(pn, on){ if(on) ozSel.add(pn); else ozSel.delete(pn); renderOzonBody(); }
 function ozToggleAll(on){
@@ -1000,14 +1017,19 @@ function ozPrintPickList(){
 }
 
 // ---------- акт отгрузки (перевозка Ozon) ----------
-async function ozCloseShipment(){
-  const cid = ozClientFilter();
-  const rows = ozRows('ship').filter(o=>o.status==='awaiting_deliver');
+const ozClosingClients = new Set();
+async function ozCloseShipment(explicitClientId){
+  const cid = explicitClientId || ozClientFilter();
+  const rows = ozonOrders.filter(o=>(!cid||o.clientId===cid)&&o.status==='awaiting_deliver');
   if(!rows.length){ toast('Нет собранных отправлений, ожидающих отгрузки'); return; }
   const clientIds = [...new Set(rows.map(o=>o.clientId))];
   if(!cid && clientIds.length>1){ toast('Выберите конкретного клиента Ozon — акт формируется по одному кабинету'); return; }
   const clientId = cid || clientIds[0];
   const mine = rows.filter(o=>o.clientId===clientId);
+  if(ozClosingClients.has(clientId)){toast('Отгрузка клиента уже закрывается');return;}
+  if(ozonOrders.some(o=>o.clientId===clientId&&ozTabOf(o)==='ship'&&!o.pickedAt)){toast('Сначала завершите сборку всех отправлений клиента');return;}
+  ozClosingClients.add(clientId);
+  try{
   const cl = clients.find(c=>c.id===clientId);
   if(!await customConfirm(`Закрыть отгрузку Ozon · ${cl?cl.name:''}?\nСобранных отправлений у нас: ${mine.length}.\n\nOzon сформирует перевозку из ВСЕХ собранных отправлений кабинета и акт приёма-передачи. Отменить после подтверждения нельзя.`, {danger:false, okText:'Закрыть отгрузку'})) return;
   const places = parseInt(prompt('Количество грузовых мест (коробок/пакетов) для акта:', '1')) ;
@@ -1024,6 +1046,7 @@ async function ozCloseShipment(){
   } else { if(win) win.close(); toast(data.pdfNote || 'Акт ещё формируется — скачайте его в кабинете Ozon чуть позже'); }
   try{ await syncOzonStatuses(); }catch(e){ console.error(e); }
   renderOzonBody();
+  }catch(e){console.error(e);toast('Не удалось закрыть отгрузку: '+(e.message||e));}finally{ozClosingClients.delete(clientId);}
 }
 
 // инициализация оформления (старые кнопки-вкладки скрываются)
