@@ -178,7 +178,7 @@ function openInventoryMerge(key){
   const dlg=document.createElement('dialog');
   dlg.id='inventoryMergeDialog';
   dlg.style.cssText='max-width:min(540px,95vw);width:100%;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)';
-  dlg.innerHTML=`<h3>Объединение товаров</h3><div style="margin:8px 0">Вторая карточка</div><select class="search" id="mergePair" style="width:100%">${others.map((x,j)=>`<option value="${j}">${escapeHtml(x.sku+' · '+(x.barcode||'—')+' · '+x.qty+' шт · яч. '+(x.cell||'—'))}</option>`).join('')}</select>
+  dlg.innerHTML=`<h3>Объединение товаров</h3><div style="margin:8px 0">Вторая карточка</div><select class="search" id="mergePair" style="width:100%">${others.map((x,j)=>`<option value="${j}">${escapeHtml(x.sku+' · '+x.name+' · '+(x.barcode||'—')+' · '+x.qty+' шт · яч. '+(x.cell||'—'))}</option>`).join('')}</select>
   <div style="margin:8px 0">Какую карточку оставить?</div><select class="search" id="mergeTarget" style="width:100%"></select>
   <div style="margin:8px 0">Итоговый остаток</div><select class="search" id="mergeMode" style="width:100%"><option value="sum">Сложить остатки</option><option value="keep">Оставить остаток основной</option><option value="other">Оставить остаток второй</option><option value="manual">Указать вручную</option></select>
   <input class="search" id="mergeManual" type="number" min="0" step="1" style="display:none;width:100%;margin-top:8px">
@@ -189,8 +189,8 @@ function openInventoryMerge(key){
   const pair=()=>others[Number(el('mergePair').value)];
   const chosen=()=>el('mergeTarget').value==='a'?[a,pair()]:[pair(),a];
   const qty=()=>{const [t,f]=chosen();return ({sum:t.qty+f.qty,keep:t.qty,other:f.qty,manual:Number(el('mergeManual').value)})[el('mergeMode').value];};
-  function preview(){const [t,f]=chosen();const q=qty();el('mergeManual').style.display=el('mergeMode').value==='manual'?'block':'none';el('mergePreview').textContent='Останется: '+t.sku+'\nОсновной ШК: '+(t.barcode||'—')+'\nДоп. ШК: '+(f.barcode||'—')+'\nИтого: '+q+' шт.\nКорректировка: '+(q-t.qty-f.qty)+' шт.';}
-  function resetPair(){const b=pair();el('mergeTarget').innerHTML=[a,b].map((x,j)=>`<option value="${j?'b':'a'}">${escapeHtml(x.sku+' · '+(x.barcode||'—')+' · '+x.qty+' шт')}</option>`).join('');el('mergeTarget').value=b.vendorCode&&!a.vendorCode?'b':'a';el('mergeCell').innerHTML=[...new Set([a.cell??null,b.cell??null])].map(c=>`<option value="${c??''}">${c??'Без ячейки'}</option>`).join('');el('mergeCell').value=String((a.qty>=b.qty?a.cell:b.cell)??'');el('mergeManual').value=a.qty+b.qty;preview();}
+  function preview(){const [t,f]=chosen();const q=qty();el('mergeManual').style.display=el('mergeMode').value==='manual'?'block':'none';el('mergePreview').textContent='Останется: '+t.sku+' — '+t.name+'\nОсновной ШК: '+(t.barcode||'—')+'\nДоп. ШК: '+(f.barcode||'—')+'\nИтого: '+q+' шт.\nКорректировка: '+(q-t.qty-f.qty)+' шт.';}
+  function resetPair(){const b=pair();el('mergeTarget').innerHTML=[a,b].map((x,j)=>`<option value="${j?'b':'a'}">${escapeHtml(x.sku+' · '+x.name+' · '+(x.barcode||'—')+' · '+x.qty+' шт')}</option>`).join('');el('mergeTarget').value=b.vendorCode&&!a.vendorCode?'b':'a';el('mergeCell').innerHTML=[...new Set([a.cell??null,b.cell??null])].map(c=>`<option value="${c??''}">${c??'Без ячейки'}</option>`).join('');el('mergeCell').value=String((a.qty>=b.qty?a.cell:b.cell)??'');el('mergeManual').value=a.qty+b.qty;preview();}
   el('mergePair').onchange=resetPair;el('mergeTarget').onchange=preview;el('mergeMode').onchange=preview;el('mergeManual').oninput=preview;
   el('mergeCancel').onclick=()=>{if(!inventoryMergeBusy)dlg.close();};dlg.onclose=()=>dlg.remove();dlg.oncancel=e=>{if(inventoryMergeBusy)e.preventDefault();};
   el('mergeSubmit').onclick=async()=>{
