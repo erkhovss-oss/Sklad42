@@ -202,7 +202,19 @@ function openInventoryMerge(key){
     try{
       const {data,error}=await sb.rpc('merge_inventory_cards',{p_client:t.client,p_warehouse:t.warehouseId||'MAIN',p_target_sku:t.sku,p_target_size:t.size||'',p_source_sku:f.sku,p_source_size:f.size||'',p_target_qty:t.qty,p_source_qty:f.qty,p_mode:mode,p_manual_qty:mode==='manual'?q:null,p_cell:cell===''?null:Number(cell)});
       if(error||!data?.ok)throw new Error(error?.message||'Объединение не подтверждено');
-      dlg.close();toast('Карточки объединены. Обновите страницу для синхронизации данных.');location.reload();
+      // Merge is committed; update the visible list immediately without reloading the application.
+      const sourceKey=itemKey(f), targetKey=itemKey(t);
+      const oldCodes=inventoryBarcodes.filter(b=>b.clientName===f.client&&b.sku===f.sku&&(b.size||'')===(f.size||''));
+      const mergedCodes=[...new Set([f.barcode,...oldCodes.map(b=>b.barcode)].filter(Boolean))].filter(b=>b!==t.barcode);
+      inventory=inventory.filter(i=>itemKey(i)!==sourceKey).map(i=>itemKey(i)===targetKey?{...i,qty:Number(data.qty),cell:cell===''?null:Number(cell),requiresKiz:!!(t.requiresKiz||f.requiresKiz),dims:t.dims??f.dims,color:t.color||f.color}:i);
+      inventoryBarcodes=inventoryBarcodes.filter(b=>!(b.clientName===f.client&&b.sku===f.sku&&(b.size||'')===(f.size||'')));
+      for(const barcode of mergedCodes) if(!inventoryBarcodes.some(b=>b.clientName===t.client&&b.barcode===barcode)) inventoryBarcodes.push({barcode,sku:t.sku,clientName:t.client,size:t.size||''});
+      dlg.close();
+      renderInventory();
+      toast('Карточки объединены — '+data.qty+' шт.');
+      // Refresh authoritative data before enabling the next merge; keep the current page and filters.
+      try{await Promise.all([loadInventory(),loadInventoryBarcodes(),loadMovementLog()]);renderInventory();}
+      catch(refreshError){console.error(refreshError);toast('Объединение сохранено. Не удалось обновить данные склада.');}
     }catch(e){el('mergeError').textContent=e.message||String(e);}
     finally{inventoryMergeBusy=false;el('mergeSubmit').disabled=false;}
   };
