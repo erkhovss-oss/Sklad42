@@ -131,6 +131,42 @@ function reserveHtml(item, map){
   const free = availableInventoryRow(item,map);
   return `<div style="font-size:11px;margin-top:2px;color:var(--oz,#7a5af8)">В резерве: ${wb+oz} · доступно: ${free}</div>`;
 }
+let invDuplicatesOnly = false;
+function inventoryDuplicateKey(item){
+  const norm = v=>String(v||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+  const size = norm(item.size);
+  return JSON.stringify([item.client,item.warehouseId||'MAIN',size==='0'?'':size]);
+}
+function findInventoryDuplicateGroups(items){
+  const buckets = new Map(), matches = new Map();
+  for(const item of items){
+    if(!item.client || item.isKit || (item.warehouseId||'MAIN')==='BRAK') continue;
+    const bucket = inventoryDuplicateKey(item);
+    if(!buckets.has(bucket)) buckets.set(bucket,[]);
+    buckets.get(bucket).push(item);
+  }
+  const norm = v=>String(v||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+  for(const bucket of buckets.values()){
+    for(let i=0;i<bucket.length;i++) for(let j=i+1;j<bucket.length;j++){
+      const a=bucket[i], b=bucket[j];
+      if(norm(a.color)&&norm(b.color)&&norm(a.color)!==norm(b.color)) continue;
+      const sameSku=norm(a.sku)&&norm(a.sku)===norm(b.sku);
+      const sameName=norm(a.name)&&norm(a.name)===norm(b.name);
+      const sameCode=a.barcode&&b.barcode&&normalizeInventoryBarcode(a.barcode)===normalizeInventoryBarcode(b.barcode);
+      if(!sameSku&&!sameName&&!sameCode) continue;
+      for(const [x,y] of [[a,b],[b,a]]){
+        const k=itemKey(x);
+        if(!matches.has(k)) matches.set(k,[]);
+        matches.get(k).push(y);
+      }
+    }
+  }
+  return matches;
+}
+function toggleInventoryDuplicates(){
+  invDuplicatesOnly=!invDuplicatesOnly;
+  resetInventoryPageAndRender();
+}
 function renderInventory(){
   const q = (document.getElementById('invSearch').value || '').toLowerCase();
   const pageSizeSelect = document.getElementById('invPageSize');
@@ -168,7 +204,9 @@ function renderInventory(){
     }
   }
 
+  const duplicateMatches = readOnly ? new Map() : findInventoryDuplicateGroups(inventory.filter(i=>(!warehouseFilter || (i.warehouseId||'MAIN')===warehouseFilter) && (!clientFilter || i.client===clientFilter)));
   const rows = inventory.filter(i =>
+    (!invDuplicatesOnly || readOnly || duplicateMatches.has(itemKey(i))) &&
     (i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q) || (i.barcode||'').toLowerCase().includes(q)) &&
     (readOnly ? i.client === clientViewMode.name : (!clientFilter || i.client === clientFilter)) &&
     (!cellFilter || String(i.cell)===cellFilter) &&
@@ -347,7 +385,7 @@ function renderInventory(){
     }
     let rowsHtml = `<tr>
       <td class="mono" data-label="Артикул">${i.sku}</td>
-      <td data-label="Товар">${i.name}</td>
+      <td data-label="Товар">${i.name}${duplicateMatches.has(key)?`<div style="font-size:11px;color:var(--warn);margin-top:4px">Возможный дубль: ${duplicateMatches.get(key).map(x=>escapeHtml(x.sku+' · '+(x.barcode||'без ШК')+' · '+x.qty+' шт · яч. '+(x.cell||'—'))).join('<br>')}</div>`:''}</td>
       <td data-label="Размер">${i.size||'—'}</td>
       <td class="mono" data-label="Штрихкод">${i.barcode||'—'}${i.barcode?`<div style="color:var(--ink-faint);font-size:11px">яч. ${i.cell||'—'}</div>`:''}</td>
       <td data-label="Клиент">${i.client||'—'}</td>
@@ -403,6 +441,7 @@ function renderInventory(){
   const low = statSource.filter(i=>i.qty<=3).length;
   document.getElementById('invStats').innerHTML = `
     <div class="stat"><div class="val">${statSource.length}</div><div class="lbl">Позиций на складе</div></div>
+    ${!readOnly? `<div class="stat"><div class="val" style="color:var(--warn)">${duplicateMatches.size}</div><div class="lbl">Возможных дублей</div><button class="btn btn-ghost" onclick="toggleInventoryDuplicates()">${invDuplicatesOnly?'Показать все':'Показать похожие'}</button></div>`:''}
     <div class="stat"><div class="val">${total}</div><div class="lbl">Единиц товара всего</div></div>
     <div class="stat"><div class="val" style="color:${low?'var(--warn)':'var(--ink)'}">${low}</div><div class="lbl">Позиций заканчивается</div></div>
   `;
