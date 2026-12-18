@@ -929,10 +929,12 @@ function ozInfoCardHtml(g){
       </table>
     </div>`;
 }
+let ozPrintStage = '';
 let ozThermalBusy = 0;   // время запуска текущей печати (мс) или 0
 async function ozPrintLabelsThermal(){
-  if(ozThermalBusy && Date.now() - ozThermalBusy < 120000){ toast('Печать уже идёт — подождите, пока закончится'); return; }
+  if(ozThermalBusy || ozPrintingOne.size){ toast('Печать Ozon уже идёт: '+ozPrintStage); return; }
   const mine = ozThermalBusy = Date.now();
+  ozPrintStage='подключение принтера';
   try{ await ozPrintLabelsThermalImpl(); }
   catch(e){ console.error(e); toast('Ошибка печати: ' + (e && e.message ? e.message : e)); }
   finally{ if(ozThermalBusy === mine) ozThermalBusy = 0; }
@@ -951,37 +953,53 @@ async function ozPrintLabelsThermalImpl(){
     groups[key].orders.push(o); groups[key].qty += (o.qty||1);
   });
   const groupList = Object.values(groups).sort((a,b)=> (a.article||'').localeCompare(b.article||''));
-  toast(`Запрашиваем этикетки у Ozon для ${rows.length} отправл.…`);
-  const byClient = {};
-  rows.forEach(o=>{ (byClient[o.clientId] = byClient[o.clientId] || []).push(o); });
-  const labelPages = {}; let firstErr = '';
-  for(const [cid, arr] of Object.entries(byClient)){
-    const r = await ozLabelPagesForPostings(cid, arr);
-    Object.assign(labelPages, r.pages); if(r.err && !firstErr) firstErr = r.err;
-  }
-  const got = Object.keys(labelPages).length;
-  if(firstErr) toast(`⚠ Ozon отдал этикетки не для всех отправлений: ${firstErr}. Получено: ${got} из ${rows.length}`);
-  if(!got){ toast('Этикетки от Ozon не получены — печатать нечего. Повторите через минуту'); return; }
-  toast(`Печатаем на принтере: ${groupList.length} карточек товара…`);
   const ls = getLabelSettings();
+  let sent=0, cards=0, missing=0;
+  const failures=[];
+  // Prefetch only five postings at a time; print in stable product order.
   for(const g of groupList){
-    const info = await htmlToMonoBitmap(ozInfoCardHtml(g), ls.widthMm, ls.heightMm);
-    if(!await printBitmapOnThermalPrinter(ls.widthMm, ls.heightMm, info)){ toast('Печать остановлена — проблема с принтером'); return; }
-    for(const o of g.orders){
-      for(const png of (labelPages[o.postingNumber]||[])){
-        if(!await ozPrintPngOnThermal(png, ls)){ toast('Печать остановлена — проблема с принтером'); return; }
+    let cardSent=false;
+    for(let offset=0;offset<g.orders.length;offset+=5){
+      const chunk=g.orders.slice(offset,offset+5);
+      ozPrintStage='получение PDF Ozon · отправлено '+sent+' из '+rows.length;
+      toast(ozPrintStage);
+      // Start requests together, then consume each in order without waiting for the entire batch.
+      const pending=chunk.map(async o=>{
+        try{
+          const r=await ozFetchLabelPdf(o.clientId,[o.postingNumber]);
+          if(!r.ok)return {pages:[],err:r.message};
+          return {pages:await ozPdfToPngPages(r.file,!ozLabelAllPages())};
+        }catch(e){return {pages:[],err:e.message||String(e)};}
+      });
+      for(let j=0;j<chunk.length;j++){
+        const o=chunk[j],r=await pending[j];
+        if(!r.pages.length){missing++;failures.push(o.postingNumber+': '+(r.err||'пустой PDF'));continue;}
+        ozPrintStage='передача в QZ Tray · '+o.postingNumber+' · '+sent+' из '+rows.length;
+        toast(ozPrintStage);
+        if(!cardSent){
+          const info=await htmlToMonoBitmap(ozInfoCardHtml(g),ls.widthMm,ls.heightMm);
+          if(!await printBitmapOnThermalPrinter(ls.widthMm,ls.heightMm,info))throw Error('QZ Tray не принял карточку товара. Отправлений передано: '+sent);
+          cardSent=true;cards++;
+        }
+        for(const png of r.pages){
+          if(!await ozPrintPngOnThermal(png,ls))throw Error('QZ Tray не принял этикетку '+o.postingNumber+'. Проверьте очередь перед повтором. Отправлений передано: '+sent);
+        }
+        sent++;
       }
     }
   }
-  toast(`Готово: напечатано на принтере ${groupList.length} карточек товара`);
+  ozPrintStage='завершено';
+  toast('Передано в очередь QZ Tray: '+sent+' из '+rows.length+' отправлений, карточек: '+cards+(missing?'. Не получено: '+missing+'. '+failures[0]:''));
+  if(failures.length)console.warn('Ozon label failures',failures);
 }
 // Одна этикетка отправления — сразу на термопринтер; если QZ Tray недоступен, открывается PDF
 const ozPrintingOne = new Set();
 async function ozPrintOne(pn, btn){
   const order = ozonOrders.find(o=>o.postingNumber===pn);
   if(!order) return;
-  if(ozPrintingOne.has(pn)){ toast('Этикетка этого отправления уже печатается'); return; }
+  if(ozThermalBusy || ozPrintingOne.size){ toast('Печать Ozon уже идёт: '+ozPrintStage); return; }
   ozPrintingOne.add(pn);
+  ozPrintStage='получение PDF Ozon · '+pn;
   if(btn) btn.disabled = true;
   try{
     toast('Запрашиваю этикетку у Ozon…');
@@ -990,8 +1008,10 @@ async function ozPrintOne(pn, btn){
     if(!pages || !pages.length){ toast('Ozon: ' + (r.err || 'этикетка не получена')); return; }
     if(await connectThermalPrinter()){
       const ls = getLabelSettings();
+      ozPrintStage='передача в QZ Tray · '+pn;
+      toast(ozPrintStage);
       for(const png of pages){ if(!await ozPrintPngOnThermal(png, ls)){ toast('Печать остановлена — проблема с принтером'); return; } }
-      toast(`🖨 Этикетка ${pn} отправлена на печать`);
+      toast(`🖨 Этикетка ${pn} передана в очередь QZ Tray`);
     }
   }catch(e){ console.error(e); toast('Ошибка печати этикетки: ' + (e.message||e)); }
   finally{ ozPrintingOne.delete(pn); if(btn) btn.disabled = false; }
