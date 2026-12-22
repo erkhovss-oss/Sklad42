@@ -9,6 +9,7 @@ try{
       currentUser = null;
       try{ stopRealtime(); }catch(e){}
       if(typeof clearFboTab==='function') clearFboTab();
+      if(typeof clearStaffWork==='function') clearStaffWork();
       const appRoot = document.getElementById('appRoot');
       const loginScreen = document.getElementById('loginScreen');
       if(appRoot) appRoot.style.display = 'none';
