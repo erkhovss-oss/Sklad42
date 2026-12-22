@@ -1026,7 +1026,7 @@ function renderFbsGroupedBySupply(rows, clientId, isDelivered, page, pageSize){
           <div style="cursor:pointer;flex:1" onclick="toggleFbsSupplyGroup('${escapeHtml(key)}')">
             <div style="font-weight:600;font-size:14px">${g.supplyId ? 'Поставка ' + escapeHtml(g.supplyId) : 'Без номера поставки'}${!clientId?` · ${escapeHtml(g.clientName)}`:''}</div>
             <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(fbsSupplyWarehouseLabel(g.orders))}${createdLabel}</div>
-            <div style="font-size:12px;color:var(--ink-faint)">${g.orders.length} заказ(ов)${summary ? ' · ' + summary : ''}${missingKizInGroup?` · ⚠ КИЗ не привязан: ${missingKizInGroup}`:''}${outOfStockInGroup?` · ❌ нет на складе: ${outOfStockInGroup}`:''}</div>
+            <div style="font-size:12px;color:var(--ink-soft);margin-top:3px"><strong style="font-size:22px;font-weight:900;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.15">${g.orders.length}</strong> <span style="font-size:14px;font-weight:700;color:var(--ink)">заказ(ов)</span>${summary ? ' · ' + summary : ''}${missingKizInGroup?` · ⚠ КИЗ не привязан: ${missingKizInGroup}`:''}${outOfStockInGroup?` · ❌ нет на складе: ${outOfStockInGroup}`:''}</div>
           </div>
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="downloadSupplyBarcode('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">📥 QR поставки</button>` : ''}
           ${isDelivered && g.supplyId ? `<button class="btn btn-ghost" style="padding:6px 12px" onclick="event.stopPropagation();printSupplyBoxQr('${escapeHtml(g.supplyId)}','${escapeHtml(g.orders[0].clientId)}')">🖨 QR грузомест</button>` : ''}
