@@ -1,7 +1,57 @@
 // ---------- DDS (движение денежных средств) ----------
 const MANUAL_DDS_PREFIX = 'DDS-';
 const DDS_PAYROLL_CATEGORIES = new Set(['Зарплата сотрудникам', 'ФОТ склада', 'ФОТ администрации', 'ФОТ отдела продаж']);
+let ddsExpenseLabels = new Map();
+let ddsExpenseLabelsReady = false;
+let ddsExpenseRenameBusy = false;
+function ddsCategoryLabel(type, category){
+  return (type==='expense' && ddsExpenseLabels.get(category)) || category || 'Без категории';
+}
+async function loadDdsExpenseLabels(){
+  const user = currentUser;
+  const {data,error} = await sb.from('dds_expense_category_labels').select('category,label');
+  if(currentUser!==user) return;
+  if(error){ console.error(error); ddsExpenseLabelsReady=false; return; }
+  ddsExpenseLabels = new Map(data.map(row=>[row.category,row.label]));
+  ddsExpenseLabelsReady = true;
+}
+function canRenameDdsExpense(category){
+  return ddsExpenseLabelsReady && ddsExpenseLabels.has(category) && hasPermission('dds') && hasFullWarehouseAccess();
+}
+async function renameDdsExpenseCategory(rowIndex){
+  const row = ddsMonthReport?.rows[rowIndex];
+  const category = row?.category;
+  if(row?.type!=='expense' || !canRenameDdsExpense(category) || ddsExpenseRenameBusy) return;
+  const old = ddsCategoryLabel('expense',category);
+  const input = prompt('Новое название статьи расходов (для всех периодов):',old);
+  if(input===null) return;
+  const label = input.trim();
+  if(!label || label.length>120){ toast('Введите название от 1 до 120 символов'); return; }
+  if(label===old) return;
+  if([...ddsExpenseLabels].some(([key,value])=>key!==category && value.toLocaleLowerCase('ru')===label.toLocaleLowerCase('ru'))){
+    toast('Статья с таким названием уже существует'); return;
+  }
+  ddsExpenseRenameBusy=true;
+  const user = currentUser;
+  try{
+    const {data,error} = await sb.from('dds_expense_category_labels').update({label}).eq('category',category).eq('label',old).select('category,label').single();
+    if(currentUser!==user) return;
+    if(error || !data) throw error || new Error('Название не сохранено');
+    ddsExpenseLabels.set(data.category,data.label);
+    updateDdsCategoryOptions();
+    renderDdsTable();
+    renderDdsMonthGrid();
+    toast('Название статьи сохранено');
+  }catch(error){
+    console.error(error);
+    if(currentUser!==user) return;
+    toast(error?.code==='23505' ? 'Статья с таким названием уже существует' : 'Не удалось сохранить название. Обновите страницу и попробуйте снова.');
+    await loadDdsExpenseLabels();
+    if(currentUser===user){ updateDdsCategoryOptions(); renderDdsTable(); renderDdsMonthGrid(); }
+  }finally{ ddsExpenseRenameBusy=false; }
+}
 async function loadDdsEntries(){
+  await loadDdsExpenseLabels();
   const { data, error } = await sb.from('dds_entries').select('*').order('date',{ascending:false}).limit(50000);
   if(error){ console.error(error); return; }
   ddsEntries = data.map(mapDdsEntry);
@@ -18,7 +68,9 @@ function updateDdsCategoryOptions(){
   const catSelect = document.getElementById('ddsCategory');
   if(!typeSelect || !catSelect) return;
   const cats = DDS_CATEGORIES[typeSelect.value] || [];
-  catSelect.innerHTML = cats.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  const previous = catSelect.value;
+  catSelect.innerHTML = cats.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(ddsCategoryLabel(typeSelect.value,c))}</option>`).join('');
+  if(cats.includes(previous)) catSelect.value=previous;
 }
 function renderDdsClientSelect(){
   const select = document.getElementById('ddsClient');
@@ -209,8 +261,8 @@ function editDdsCategory(id){
   const entry = ddsEntries.find(d=>d.id===id);
   if(!entry) return;
   const cats = DDS_CATEGORIES[entry.type] || [];
-  const options = cats.map((c,i)=>`${i+1}. ${c}`).join('\n');
-  const choice = prompt(`Выберите новую категорию для «${entry.description||entry.category}»:\n${options}\n\nВведите номер:`, '');
+  const options = cats.map((c,i)=>`${i+1}. ${ddsCategoryLabel(entry.type,c)}`).join('\n');
+  const choice = prompt(`Выберите новую категорию для «${entry.description||ddsCategoryLabel(entry.type,entry.category)}»:\n${options}\n\nВведите номер:`, '');
   const idx = parseInt(choice) - 1;
   if(idx>=0 && idx<cats.length){
     entry.category = cats[idx];
@@ -351,7 +403,7 @@ function renderDdsTable(){
   const visibleDds = hasFullWarehouseAccess() ? ddsEntries : ddsEntries.filter(d=>(d.warehouseId||'MAIN')===myWarehouseId());
   const rows = visibleDds.filter(d=>
     (!typeFilter || d.type===typeFilter) &&
-    (!q || d.category.toLowerCase().includes(q) || d.description.toLowerCase().includes(q) || (d.clientName||'').toLowerCase().includes(q))
+    (!q || ddsCategoryLabel(d.type,d.category).toLowerCase().includes(q) || (d.category||'').toLowerCase().includes(q) || d.description.toLowerCase().includes(q) || (d.clientName||'').toLowerCase().includes(q))
   );
   const income = rows.filter(d=>d.type==='income').reduce((a,d)=>a+d.amount,0);
   const expense = rows.filter(d=>d.type==='expense').reduce((a,d)=>a+d.amount,0);
@@ -388,7 +440,7 @@ function renderDdsTable(){
               <td data-label="Выбрано"><input type="checkbox" ${ddsSelected.includes(d.id)?'checked':''} onchange="toggleDdsSelected('${escapeHtml(d.id)}', this.checked)"></td>
               <td class="mono" data-label="Дата" style="font-size:12px">${new Date(d.date).toLocaleDateString('ru-RU')}</td>
               <td data-label="Тип"><span class="status ${d.type==='income'?'assembled':'overdue'}">${d.type==='income'?'Приход':'Расход'}</span></td>
-              <td data-label="Категория" style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" title="Нажмите, чтобы изменить категорию" onclick="editDdsCategory('${escapeHtml(d.id)}')">${escapeHtml(d.category)}</td>
+              <td data-label="Категория" style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" title="Нажмите, чтобы изменить категорию" onclick="editDdsCategory('${escapeHtml(d.id)}')">${escapeHtml(ddsCategoryLabel(d.type,d.category))}</td>
               <td data-label="Клиент">${d.clientName?escapeHtml(d.clientName):'—'}</td>
               <td data-label="Комментарий" style="color:var(--ink-soft);font-size:13px">${escapeHtml(d.description)||'—'}</td>
               <td data-label="Сотрудник" style="color:var(--ink-soft);font-size:12px">${d.employeeName?escapeHtml(d.employeeName):'—'}</td>
@@ -412,7 +464,7 @@ function toggleAllDdsSelected(checked){
   const visibleDds = hasFullWarehouseAccess() ? ddsEntries : ddsEntries.filter(d=>(d.warehouseId||'MAIN')===myWarehouseId());
   const rows = visibleDds.filter(d=>
     (!typeFilter || d.type===typeFilter) &&
-    (!q || d.category.toLowerCase().includes(q) || d.description.toLowerCase().includes(q) || (d.clientName||'').toLowerCase().includes(q))
+    (!q || ddsCategoryLabel(d.type,d.category).toLowerCase().includes(q) || (d.category||'').toLowerCase().includes(q) || d.description.toLowerCase().includes(q) || (d.clientName||'').toLowerCase().includes(q))
   );
   ddsSelected = checked ? rows.map(d=>d.id) : [];
   renderDdsTable();
@@ -473,6 +525,8 @@ async function loadDdsMonth(){
   const entries = [];
   const pageSize = 500;
   try{
+    await loadDdsExpenseLabels();
+    if(request!==ddsMonthRequest) return;
     for(let offset=0;;offset+=pageSize){
       let query = sb.from('dds_entries').select('*').like('id',MANUAL_DDS_PREFIX+'%')
         .gte('date',month+'-01').lte('date',month+'-'+days).order('id');
@@ -508,7 +562,7 @@ function ddsMonthRows(entries, byClient, days){
       for(const client of clients) addRow(type,client.id,client.name,client.id,'');
       addRow(type,'','Без клиента','','');
     }else{
-      for(const category of DDS_CATEGORIES[type]) addRow(type,category,category,'',category);
+      for(const category of DDS_CATEGORIES[type]) addRow(type,category,ddsCategoryLabel(type,category),'',category);
     }
   }
   for(const entry of entries){
@@ -519,7 +573,7 @@ function ddsMonthRows(entries, byClient, days){
     const knownClient = namesById.has(clientId);
     const group = groups[type].get(key) || (byClient
       ? addRow(type,key,namesById.get(clientId) || clientName || 'Клиент удалён',clientId,'',knownClient)
-      : addRow(type,key,category || 'Без категории','',category));
+      : addRow(type,key,ddsCategoryLabel(type,category),'',category));
     const day = Number(entry.date.slice(-2))-1;
     group.amounts[day] += Math.round(entry.amount*100);
     group.entries[day].push(entry);
@@ -568,10 +622,12 @@ function renderDdsMonthGrid(){
     const total = sum(amounts);
     return `<td><b>${money(total)}</b></td><td>${incomeTotal ? ddsMonthPercent.format(total/incomeTotal) : '—'}</td>`;
   };
-  const summary = (label,amounts,kind)=>`<tr class="dds-month-${kind}"><th scope="row">${label}</th>${amounts.map(amount=>`<td><b>${money(amount)}</b></td>`).join('')}${endCells(amounts)}</tr>`;
+  const summary = (label,amounts,kind)=>`<tr class="dds-month-${kind}"><th scope="row">${escapeHtml(label)}</th>${amounts.map(amount=>`<td><b>${money(amount)}</b></td>`).join('')}${endCells(amounts)}</tr>`;
   const detail = (row,childLabel='')=>{
     const index = report.rows.push(row)-1;
-    return `<tr class="dds-month-detail-${row.type}${childLabel?' dds-month-client-detail':''}"><th scope="row">${escapeHtml(childLabel || row.label)}</th>
+    const rename = row.type==='expense' && !row.byClient && canRenameDdsExpense(row.category)
+      ? ` <button type="button" class="btn btn-ghost" style="padding:3px 6px;min-height:28px;display:inline-flex;vertical-align:middle" title="Переименовать статью" aria-label="${escapeHtml('Переименовать '+row.label)}" onclick="renameDdsExpenseCategory(${index})">✎</button>` : '';
+    return `<tr class="dds-month-detail-${row.type}${childLabel?' dds-month-client-detail':''}"><th scope="row">${escapeHtml(childLabel || row.label)}${rename}</th>
     ${row.amounts.map((amount,i)=>`<td><button type="button" class="dds-month-cell${amount?'':' dds-month-cell-empty'}" onclick="openDdsMonthCell(${index},${i})"
       aria-label="${escapeHtml((row.type==='income'?'Приход':'Расход')+' · '+row.label+' · '+(i+1)+'.'+month.slice(5)+' · '+(amount?money(amount)+' ₽':'нет суммы'))}">${money(amount)}</button></td>`).join('')}${endCells(row.amounts)}</tr>`;
   };
@@ -602,7 +658,7 @@ function renderDdsMonthGrid(){
         ${summary('Приход',income,'income')}
         ${byClient ? clientRows() : incomeRows.map(row=>detail(row)).join('')}
         ${summary('Расходы по операциям',expense,'expense')}${expenseRows.map(row=>row.category==='Налоги'
-          ? summary('Налоги · расчёт 7%',taxAccrued,'tax')+detail(row,'Налоги · оплачено') : detail(row)).join('')}
+          ? summary(row.label+' · расчёт 7%',taxAccrued,'tax')+detail(row,row.label+' · оплачено') : detail(row)).join('')}
       </tbody>
     </table>
   </div>`;
@@ -631,10 +687,10 @@ function openDdsMonthCell(rowIndex,dayIndex,editIndex){
   }
   payees.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
   const categoryOptions = type=>`<option value="">Выберите категорию</option>${[...new Set([editing?.category,...DDS_CATEGORIES[type]].filter(Boolean))].map(category=>
-    `<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(category)}</option>`).join('')}`;
+    `<option value="${escapeHtml(category)}" ${category===editing?.category?'selected':''}>${escapeHtml(ddsCategoryLabel(type,category))}</option>`).join('')}`;
   dialog.innerHTML = `<h2 id="ddsMonthCellTitle">${label} · ${date.split('-').reverse().join('.')}</h2>
     <p>${escapeHtml(row.label)}</p>
-    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${row.type?'':typeLabel(entry.type)+' · '}${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(entry.category||'Без категории')}${entry.payeeEmployeeName ? ' · '+escapeHtml(entry.payeeEmployeeName) : entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
+    ${!editing && entries.length ? `<ul>${entries.map((entry,i)=>`<li>${row.type?'':typeLabel(entry.type)+' · '}${ddsMonthAmount.format(entry.amount)} ₽ · ${escapeHtml(ddsCategoryLabel(entry.type,entry.category))}${entry.payeeEmployeeName ? ' · '+escapeHtml(entry.payeeEmployeeName) : entry.clientName && !row.clientId ? ' · '+escapeHtml(entry.clientName) : ''}${entry.description ? ' · '+escapeHtml(entry.description) : ''}
       ${entry.id.startsWith(MANUAL_DDS_PREFIX) ? `<button type="button" class="btn btn-ghost" onclick="openDdsMonthCell(${rowIndex},${dayIndex},${i})">Изменить</button>
       <button type="button" class="btn btn-ghost" style="color:var(--warn)" onclick="confirmDeleteDdsMonthEntry(${rowIndex},${dayIndex},${i})">Удалить</button>` : ''}</li>`).join('')}</ul>` : ''}
     <form>
@@ -736,7 +792,7 @@ function confirmDeleteDdsMonthEntry(rowIndex,dayIndex,entryIndex){
   const cancel = document.getElementById('ddsMonthDeleteCancel');
   const confirm = document.getElementById('ddsMonthDeleteConfirm');
   document.getElementById('ddsMonthDeleteEntry').textContent = [entry.date.split('-').reverse().join('.'),
-    entry.payeeEmployeeName || entry.clientName, entry.category, ddsMonthAmount.format(entry.amount)+' ₽', entry.description].filter(Boolean).join(' · ');
+    entry.payeeEmployeeName || entry.clientName, ddsCategoryLabel(entry.type,entry.category), ddsMonthAmount.format(entry.amount)+' ₽', entry.description].filter(Boolean).join(' · ');
   prompt.textContent = 'Шаг 1 из 2. Продолжить удаление этой операции?';
   message.hidden = true;
   confirm.textContent = 'Продолжить';
