@@ -500,6 +500,7 @@ if('speechSynthesis' in window){
 function hasPermission(key){
   if(clientViewMode) return key==='inventory' || key==='portal-pack';
   if(key==='portal-pack') return false;
+  if(key==='shifts') return !!currentUser;
   if(!currentUser) return false;
   const role = roles.find(r=>r.id===currentUser.roleId);
   if(key==='fbo') return role?.permissions?.fbo===true;
@@ -829,7 +830,7 @@ function switchTab(tab){
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active','sidebar-loading'));
   sidebarLoadingStatus.remove();
   section.classList.add('active');
-  const load = !clientViewMode && staffSectionLoads
+  const load = tab!=='shifts' && !clientViewMode && staffSectionLoads
     ? staffSectionLoads.sections.get(tab) || staffSectionLoads.all : null;
   if(load?.pending){
     section.classList.add('sidebar-loading');
@@ -871,6 +872,7 @@ function renderSidebarTab(tab){
   if(tab==='portal-pack') packLoadPortal();
   if(tab==='journal') renderJournal();
   if(tab==='employees') renderEmployeesTab();
+  if(tab==='shifts') void renderStaffWork();
 }
 document.getElementById('sidebarEl').addEventListener('click',event=>{
   const link = event.target.closest('a.nav-item[data-tab]');
