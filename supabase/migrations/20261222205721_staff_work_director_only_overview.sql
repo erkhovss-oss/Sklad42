@@ -1,0 +1,6 @@
+alter policy work_entries_read on public.staff_work_entries using (employee_id = (select public.current_employee_id()) or (select public.my_role_id()) = 'ROLE-DIRECTOR');
+alter policy work_entries_insert on public.staff_work_entries with check (employee_id = (select public.current_employee_id()) or (select public.my_role_id()) = 'ROLE-DIRECTOR');
+alter policy work_entries_update on public.staff_work_entries using (employee_id = (select public.current_employee_id()) or (select public.my_role_id()) = 'ROLE-DIRECTOR') with check (employee_id = (select public.current_employee_id()) or (select public.my_role_id()) = 'ROLE-DIRECTOR');
+alter policy work_rates_read on public.staff_work_month_rates using (employee_id = (select public.current_employee_id()) or (select public.my_role_id()) = 'ROLE-DIRECTOR');
+alter policy work_rates_insert on public.staff_work_month_rates with check ((select public.my_role_id()) = 'ROLE-DIRECTOR');
+alter policy work_rates_update on public.staff_work_month_rates using ((select public.my_role_id()) = 'ROLE-DIRECTOR') with check ((select public.my_role_id()) = 'ROLE-DIRECTOR');
