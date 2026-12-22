@@ -614,14 +614,26 @@ function loadStaffData(){
   const employeesLoaded = loadEmployees();
   const inventoryLoaded = loadInventory();
   const fbsLoaded = loadActiveFbsOrders();
+  const barcodesLoaded = loadInventoryBarcodes();
+  const movementsLoaded = loadMovementLog();
+  const kizLoaded = loadKizScans();
+  const ozonLoaded = loadOzonOrders();
+  const ozonOffersLoaded = loadOzonOffers();
+  const tariffsLoaded = loadFbsTariffs();
+  const kitsLoaded = loadKitComponents();
   const storageHistory = trackStaffLoad([loadStorageHistory()]);
-  const all = trackStaffLoad([clientsLoaded, ddsLoaded, tochkaLoaded, warehousesLoaded, companyLoaded,
-    inventoryLoaded, fbsLoaded, employeesLoaded, loadInventoryBarcodes(), loadMovementLog(),
-    loadWriteOffLog(), loadReceivingLog(), loadSupplies(), loadOutboundSupplies(), loadOutboundBoxes(),
-    loadBoxSizes(), loadKizScans(), loadOzonOrders(), loadOzonOffers(), loadFbsTariffs(),
-    loadStocktakes(), loadConsumables(), loadKitComponents(), loadReturns()]);
+  // Сборка зависит от остатков, штрихкодов, заказов и расчёта услуг,
+  // но не должна ждать приёмки, возвратов, коробов и прочих разделов.
+  const pickingData = [clientsLoaded, ddsLoaded, warehousesLoaded, employeesLoaded,
+    inventoryLoaded, barcodesLoaded, movementsLoaded, kizLoaded, tariffsLoaded, kitsLoaded];
+  const all = trackStaffLoad([...pickingData, tochkaLoaded, companyLoaded,
+    fbsLoaded, ozonLoaded, ozonOffersLoaded, loadWriteOffLog(), loadReceivingLog(),
+    loadSupplies(), loadOutboundSupplies(), loadOutboundBoxes(), loadBoxSizes(),
+    loadStocktakes(), loadConsumables(), loadReturns()]);
   const sections = new Map([
     ['dashboard',trackStaffLoad([clientsLoaded])],
+    ['fbs',trackStaffLoad([...pickingData, fbsLoaded])],
+    ['ozon',trackStaffLoad([...pickingData, ozonLoaded, ozonOffersLoaded])],
     ['dds',trackStaffLoad([clientsLoaded,ddsLoaded,tochkaLoaded,warehousesLoaded,companyLoaded,employeesLoaded])],
     ['storage',trackStaffLoad([all.done,storageHistory.done])],
   ]);
