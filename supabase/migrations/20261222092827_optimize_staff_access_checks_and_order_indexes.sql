@@ -1,0 +1,15 @@
+set local lock_timeout='3s';
+alter policy staff_full_access on public.inventory using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.movement_log using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.receiving_log using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.wb_orders using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.ozon_orders using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.dds_entries using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.kiz_scans using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.storage_history using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy staff_full_access on public.wb_supplies using ((select public.is_active_staff())) with check ((select public.is_active_staff()));
+alter policy wb_fbs_operations_staff_read on public.wb_fbs_stock_operations using ((select public.is_active_staff()));
+create index if not exists movement_log_created_at_idx on public.movement_log (created_at);
+create index if not exists receiving_log_created_at_idx on public.receiving_log (created_at);
+create index if not exists wb_orders_created_at_order_id_idx on public.wb_orders (created_at desc, order_id desc);
+create index if not exists wb_orders_active_created_at_idx on public.wb_orders (created_at desc, order_id desc) where supplier_status is null or supplier_status not in ('cancel','complete');
