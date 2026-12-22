@@ -6,7 +6,7 @@
   const esc=v=>escapeHtml(String(v??''));
   const money=n=>Number(n||0).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
   const dateNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const canManage=()=>!!currentUser&&roles.find(r=>r.id===currentUser.roleId)?.permissions?.employees===true;
+  const canManage=()=>currentUser?.roleId==='ROLE-DIRECTOR';
   const mount=()=>byId('staffWorkBody');
   function totals(rows,r){
     let h=0,u=0,s=0,adv=0,paid=0,bonus=0,ded=0,extra=0;
