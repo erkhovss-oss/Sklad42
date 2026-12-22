@@ -7,6 +7,7 @@ function showLoginForm(){
   if(form) form.style.display = 'block';
 }
 function prepareStaffApp(emp){
+  if(typeof clearStaffWork==='function') clearStaffWork();
   currentUser = emp;
   const role = roles.find(r=>r.id===emp.roleId);
   document.getElementById('sidebarFoot').innerHTML = `
@@ -91,6 +92,7 @@ async function attemptLogin(){
   await resolveCurrentEmployeeAndEnter(data.user);
 }
 async function logout(){
+  if(typeof clearStaffWork==='function') clearStaffWork();
   currentUser = null;
   staffSectionLoads = null;
   sidebarLoadingStatus.remove();
