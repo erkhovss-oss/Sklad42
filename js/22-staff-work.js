@@ -93,4 +93,5 @@
     finally{busy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
   }
   window.renderStaffWork=render;
+  window.clearStaffWork=()=>{request++;owner=null;selected='';month='';directory=[];records=[];rate=null;edit=null;const el=mount();if(el)el.replaceChildren();};
 })();
