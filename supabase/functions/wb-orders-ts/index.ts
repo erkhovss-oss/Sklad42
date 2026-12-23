@@ -396,24 +396,24 @@ Deno.serve(async(req)=>{
    }
    case "deduct_fbs":{
     if(!staffUid) return json({error:"Требуется авторизация"},401);
-    const {data:emp,error:ee}=await sb.from("employees").select("id,name,role_id,warehouse_id").eq("auth_user_id",staffUid).eq("active",true).single();
-    if(ee||!emp) return json({error:"Сотрудник не найден"},403);
-    const {data:role}=await sb.from("roles").select("permissions").eq("id",emp.role_id).single();
-    if(!role?.permissions?.fbs) return json({error:"Нет доступа к FBS"},403);
     const id=Number(b.orderId), warehouse=String(b.warehouse||"MAIN");
     if(!Number.isSafeInteger(id)||id<=0||typeof b.sku!=="string") return json({error:"Некорректные параметры"},400);
-    if(emp.warehouse_id && emp.warehouse_id!==warehouse && !role.permissions.employees) return json({error:"Нет доступа к складу"},403);
-    const o=await getOrder(id);
+    const [employee,o,product]=await Promise.all([
+      sb.from("employees").select("id,name,role_id,warehouse_id").eq("auth_user_id",staffUid).eq("active",true).single(),
+      getOrder(id),
+      sb.from("inventory").select("requires_kiz").eq("client_name",client.name).eq("sku",b.sku).eq("size",String(b.size??"")).eq("warehouse_id",warehouse).maybeSingle()
+    ]);
+    const emp=employee.data;
+    if(employee.error||!emp)return json({error:"Сотрудник не найден"},403);
+    // FBS permission was verified at the authenticated action gate above.
+    if(emp.warehouse_id && emp.warehouse_id!==warehouse){
+     const {data:role}=await sb.from("roles").select("permissions").eq("id",emp.role_id).single();
+     if(!role?.permissions?.employees)return json({error:"Нет доступа к складу"},403);
+    }
     if(isCanceled(o)) return canceledOrder(o);
     if(o.requires_kiz!==true){
-     const {data:product,error:productError}=await sb.from("inventory").select("requires_kiz")
-      .eq("client_name",client.name).eq("sku",b.sku).eq("size",String(b.size??""))
-      .eq("warehouse_id",warehouse).maybeSingle();
-     if(productError) throw productError;
-     if(product?.requires_kiz===true){
-      await updateOrder(id,{requires_kiz:true});
-      o.requires_kiz=true;
-     }
+     if(product.error)throw product.error;
+     if(product.data?.requires_kiz===true)await updateOrder(id,{requires_kiz:true});
     }
     const {data,error}=await sb.rpc("wb_fbs_deduct",{p_order_id:id,p_client_id:clientId,p_sku:b.sku,p_size:String(b.size??""),p_warehouse:warehouse,p_employee_id:emp.id,p_employee_name:emp.name});
     if(error) return await reconcileCancellation(id) ?? json({error:error.message},409);
@@ -422,15 +422,19 @@ Deno.serve(async(req)=>{
    case "assemble":
    case "add_order":{
     const id=Number(b.orderId);if(!id)throw new Error("orderId обязателен");
-    const o=await getOrder(id);
+    const [o,operation,employee]=await Promise.all([
+      getOrder(id),
+      sb.from("wb_fbs_stock_operations").select("state,items").eq("client_id",clientId).eq("order_id",id).maybeSingle(),
+      sb.from("employees").select("warehouse_id,role_id").eq("auth_user_id",staffUid).eq("active",true).single()
+    ]);
     if(isCanceled(o)) return canceledOrder(o);
     if(o.supplier_status==="complete") throw new Error("Заказ закрыт");
-    const {data:op,error:opError}=await sb.from("wb_fbs_stock_operations").select("state,items").eq("client_id",clientId).eq("order_id",id).maybeSingle();
+    const {data:op,error:opError}=operation;
     if(opError) throw opError;
     if(o.supplier_status==="new" && op?.state!=="deducted") return json({error:"Сначала подтвердите списание"},409);
     if(op?.state==="restored") return json({error:"Заказ уже возвращён"},409);
     if(op?.items?.[0]?.warehouse){
-     const employee=await sb.from("employees").select("warehouse_id,role_id").eq("auth_user_id",staffUid).eq("active",true).single();
+
      if(employee.error) throw employee.error;
      if(employee.data.warehouse_id && employee.data.warehouse_id!==op.items[0].warehouse){
       const role=await sb.from("roles").select("permissions").eq("id",employee.data.role_id).single();
