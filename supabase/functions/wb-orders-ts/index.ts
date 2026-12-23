@@ -60,29 +60,40 @@ Deno.serve(async(req)=>{
   const b=await req.json(); const {clientId,action}=b;
   if(!clientId||!action) return json({error:"clientId и action обязательны"},400);
   const url=Deno.env.get("SUPABASE_URL")!, service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const unavailable=()=>json({code:"WMS_UNAVAILABLE",error:"WMS временно недоступна. Запрос не отправлен в WB."},503);
+  const deadline=AbortSignal.timeout(12000);
+  const preflight:typeof fetch=(input,init)=>fetch(input,{...init,signal:deadline});
   const sb=createClient(url,service);
   const token=(req.headers.get("Authorization")||"").replace(/^Bearer\s+/i,"");
   let staff=false; let staffUid:string|null=null;
-  if(token){
-   const au=createClient(url,Deno.env.get("SUPABASE_ANON_KEY")!,{global:{headers:{Authorization:"Bearer "+token}}});
-   const {data:u}=await au.auth.getUser();
-   if(u?.user){const {data}=await au.rpc("is_active_staff");staff=!!data; if(staff) staffUid=u.user.id;}
-  }
   const background=["fetch_new","sync_order_statuses","backfill_supply_ids","discover_missing_orders","recheck_pending_kiz"];
   const cronHeader=req.headers.get("x-wms-cron-token");
   const cronToken=Deno.env.get("WMS_WB_CRON_TOKEN");
-  const internal=Boolean(service && token===service || cronHeader && (
+  const internal=background.includes(action) && Boolean(service && token===service || cronHeader && (
    cronToken ? cronHeader===cronToken :
-   (await sb.rpc("check_wb_cron_token",{p_token:cronHeader})).data===true
+   (await sb.rpc("check_wb_cron_token",{p_token:cronHeader}).abortSignal(deadline)).data===true
   ));
-  if(!staff && !(internal && background.includes(action))) return json({error:"Требуется авторизация"},401);
-  if(staff && action!=="restore_fbs"){
-   const au=createClient(url,Deno.env.get("SUPABASE_ANON_KEY")!,{global:{headers:{Authorization:"Bearer "+token}}});
-   const {data:allowed}=await au.rpc("has_permission",{permission_name:"fbs"});
-   if(allowed!==true) return json({error:"Нет доступа к FBS"},403);
+  if(!internal){
+   if(!token || token===service) return json({error:"Требуется авторизация"},401);
+   const au=createClient(url,Deno.env.get("SUPABASE_ANON_KEY")!,{global:{fetch:preflight,headers:{Authorization:"Bearer "+token}}});
+   try{
+    const {data:u,error:authError}=await au.auth.getUser();
+    if(authError && ![400,401,403].includes(authError.status||0)) return unavailable();
+    if(authError||!u?.user) return json({error:"Войдите в WMS заново"},401);
+    const active=await au.rpc("is_active_staff");
+    if(active.error) return unavailable();
+    if(active.data!==true) return json({error:"Нет доступа сотрудника"},403);
+    staff=true; staffUid=u.user.id;
+    if(action!=="restore_fbs"){
+     const allowed=await au.rpc("has_permission",{permission_name:"fbs"});
+     if(allowed.error) return unavailable();
+     if(allowed.data!==true) return json({error:"Нет доступа к FBS"},403);
+    }
+   }catch{return unavailable();}
   }
-  const {data:client,error:ce}=await sb.from("clients").select("id,name,wb_key,wb_warehouse_id,wb_warehouse_ids,wb_auto_sync,wb_connected").eq("id",clientId).maybeSingle();
-  if(ce||!client) return json({error:"Клиент не найден"},404);
+  const {data:client,error:ce}=await sb.from("clients").select("id,name,wb_key,wb_warehouse_id,wb_warehouse_ids,wb_auto_sync,wb_connected").eq("id",clientId).abortSignal(deadline).maybeSingle();
+  if(ce) return unavailable();
+  if(!client) return json({error:"Клиент не найден"},404);
   const wbKey=sellerToken(client.wb_key);
   if(!wbKey) return json({error:"У клиента не сохранён API-ключ Wildberries"},400);
   const headers={Authorization:wbKey,"Content-Type":"application/json"};
@@ -113,7 +124,7 @@ Deno.serve(async(req)=>{
   };
   const getOrder=async(id:number|string)=>{
    const {data,error}=await sb.from("wb_orders").select("*").eq("client_id",clientId).eq("order_id",id).maybeSingle();
-   if(error||!data) throw new Error("Заказ не найден в wb_orders: "+id); return data;
+   if(error) throw new Error("Не удалось загрузить заказ из WMS"); if(!data) throw new Error("Заказ не найден в wb_orders: "+id); return data;
   };
   const configuredWarehouseIds=(Array.isArray(client.wb_warehouse_ids)?client.wb_warehouse_ids:[]).map((x:any)=>String(x)).filter(Boolean);
   if(!configuredWarehouseIds.length && client.wb_warehouse_id) configuredWarehouseIds.push(String(client.wb_warehouse_id));
