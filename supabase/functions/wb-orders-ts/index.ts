@@ -138,7 +138,13 @@ Deno.serve(async(req)=>{
    }));
    const {data:insertedRows,error}=await sb.from("wb_orders").upsert(rows,{onConflict:"order_id",ignoreDuplicates:true}).select("order_id");
    if(error) throw new Error("Запись заказов: "+error.message);
-   for(const row of rows){if(row.is_b2b===null)continue; const {error:be}=await sb.from("wb_orders").update({is_b2b:row.is_b2b}).eq("client_id",clientId).eq("order_id",row.order_id).is("is_b2b",null); if(be)throw new Error("Запись B2B: "+be.message);}
+   for(const flag of [false,true]){
+    const ids=rows.filter(row=>row.is_b2b===flag).map(row=>row.order_id);
+    for(let i=0;i<ids.length;i+=200){
+     const {error:be}=await sb.from("wb_orders").update({is_b2b:flag}).eq("client_id",clientId).in("order_id",ids.slice(i,i+200)).is("is_b2b",null);
+     if(be)throw new Error("Запись B2B: "+be.message);
+    }
+   }
    const marked=rows.filter(row=>row.requires_kiz===true).map(row=>row.order_id);
    for(let offset=0;offset<marked.length;offset+=200){
     const {error:markError}=await sb.from("wb_orders").update({requires_kiz:true})
@@ -245,8 +251,25 @@ Deno.serve(async(req)=>{
    case "fetch_new":{
     if(!allowedWarehouseIds.size) return json({ok:true,fetched:0,skippedWrongWarehouse:0,allowedWarehouseIds:[]});
     const d=await wb("/api/v3/orders/new");const arr=d.orders||[];
-    const before=arr.length?await stockSnapshot():null;
-    const n=await upsertOrders(arr);
+    // Skip identical rows before the inventory snapshot and conflict checks.
+    let pending=arr;
+    if(arr.length){
+     const known=new Map<number,{is_b2b:boolean|null;requires_kiz:boolean|null}>();
+     for(let start=0;;start+=1000){
+      const page=await sb.from("wb_orders").select("order_id,is_b2b,requires_kiz")
+       .eq("client_id",clientId).eq("supplier_status","new").order("order_id").range(start,start+999);
+      if(page.error||!page.data)break;
+      for(const row of page.data)known.set(Number(row.order_id),row);
+      if(page.data.length<1000)break;
+     }
+     pending=arr.filter((o:any)=>{
+      const row=known.get(Number(o.id??o.orderId));
+      return !row || (row.is_b2b==null&&typeof o.options?.isB2B==="boolean") ||
+       (row.requires_kiz!==true&&Array.isArray(o.requiredMeta)&&o.requiredMeta.includes("sgtin"));
+     });
+    }
+    const before=pending.length?await stockSnapshot():null;
+    const n=await upsertOrders(pending);
     let changedBarcodes:string[]|undefined;
     const stockSyncError=n>0?await pushChangedStock(before, barcodes=>{changedBarcodes=barcodes;}):null;
     return json({ok:true,fetched:n,changedBarcodes,stockSyncError,skippedWrongWarehouse,allowedWarehouseIds:configuredWarehouseIds});
