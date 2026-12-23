@@ -102,7 +102,7 @@ export default {
     let releaseLease: (() => Promise<void>) | undefined;
     let recordStockFailure: ((message: string) => Promise<void>) | undefined;
     try {
-      const { clientId, action, changedBarcodes, enabled, primary, ids, threshold, key } = await req.json();
+      const { clientId, action, changedBarcodes, replenishBarcode, enabled, primary, ids, threshold, key } = await req.json();
       if (typeof clientId !== 'string' || !clientId) return json({ error: 'clientId обязателен' }, 400);
 
       const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -116,6 +116,7 @@ export default {
         (await sb.rpc('check_wb_cron_token', { p_token: cronHeader })).data === true
       ));
       const manual = action === 'push_stocks_manual';
+      const replenish = manual && typeof replenishBarcode === 'string' && replenishBarcode.trim() !== '' ? replenishBarcode.trim() : null;
       const stockAction = !action || action === 'push_stocks' || manual;
       const settingsAction = action === 'set_stock_transfer' || action === 'save_warehouses' || action === 'save_credentials';
       if (manual && internal) return json({ error: 'Ручная отправка доступна сотруднику с правом «Клиенты»' }, 403);
@@ -224,8 +225,9 @@ export default {
         return json({ error }, 400);
       }
 
-      const filter = Array.isArray(changedBarcodes) ? new Set(changedBarcodes.map(String)) : null;
+      const filter = replenish ? new Set([replenish]) : Array.isArray(changedBarcodes) ? new Set(changedBarcodes.map(String)) : null;
       const requested = availableRows.filter((row: any) => !filter || filter.has(String(row.barcode)));
+      if (replenish && !requested.length) return json({error: 'Штрихкод не найден среди остатков клиента'},400);
       if (!requested.length) return json({ ok: true, sent: 0, warehouses: [] });
       const { data: cached, error: cacheError } = await sb.from('wb_stock_size_cache')
         .select('size_ids,updated_at').eq('client_id', clientId).maybeSingle();
@@ -257,6 +259,9 @@ export default {
         await recordStockFailure(error);
         return json({ error, missingBarcodes }, 409);
       }
+      let blocked = 0;
+      const codes = new Map<number,string>();
+      for (const r of requested) codes.set(sizeIds[r.barcode], String(r.barcode));
       const results: any[] = [];
       const skippedAll = new Set<string>();
       for (const warehouseId of warehouseIds) {
@@ -304,6 +309,8 @@ export default {
             const lowStockSecondary = !isPrimary && row.amount <= lowStockThreshold;
             if (lowStockSecondary && previous === undefined) return [];
             const amount = lowStockSecondary ? 0 : row.amount;
+            // Never replenish from a delayed order snapshot, including absent WB rows.
+            if (!replenish && amount > (previous ?? 0)) { blocked++; return []; }
             return amount === previous ? [] : [{ chrtId: row.chrtId, amount }];
           });
           if (!stocks.length) {
@@ -329,12 +336,29 @@ export default {
               if (JSON.stringify(warehouseSettings(latest)) !== JSON.stringify(settings)) {
                 return json({ error: 'Настройки складов WB изменились. Обновите страницу и повторите отправку', sent }, 409);
               }
+              const auditId = crypto.randomUUID();
+              const { error: logError } = await sb.from('wb_stock_send_log').insert({
+                id:auditId, client_id:clientId, warehouse_id:String(warehouseId),
+                source:replenish?'replenish':manual?'manual':filter?'changed':'automatic',
+                items:batch.map(x=>({...x,barcode:codes.get(x.chrtId),previous:current.get(x.chrtId)??null})),status:'pending'
+              });
+              if (logError) throw new Error('Не удалось записать отправку WB в журнал');
+              resp = null;
+              try {
               resp = await fetch(`${marketplace()}/api/v3/stocks/${warehouseId}`, {
                 method: 'PUT',
                 signal: AbortSignal.timeout(6000),
                 headers: { Authorization: wbKey, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ stocks: batch }),
               });
+              } finally {
+                const {error: auditError}=await sb.from('wb_stock_send_log').update({
+                  status:resp ? ([200,204].includes(resp.status)?'accepted':'rejected'):'unknown',
+                  http_status:resp?.status??null,request_id:resp?.headers.get('x-request-id')?.slice(0,120)??null,
+                  finished_at:new Date().toISOString()
+                }).eq('id',auditId);
+                if(auditError) console.error('WB audit incomplete',auditId);
+              }
               if (resp.status === 200 || resp.status === 204) break;
               errText = await resp.text();
               if (resp.status !== 409) break;
@@ -378,7 +402,7 @@ export default {
       } else if (mappingWarning && !client.wb_last_sync_error) {
         await sb.from('clients').update({ wb_last_sync_error: mappingWarning }).eq('id', clientId);
       }
-      return json({ ok: true, sent: results.reduce((sum, row) => sum + row.sent, 0), skipped: skippedAll.size, skippedSgtSizeIds: Array.from(skippedAll), missingBarcodes, warehouses: results, primaryWarehouseId, lowStockThreshold });
+      return json({ ok: true, blocked, sent: results.reduce((sum, row) => sum + row.sent, 0), skipped: skippedAll.size, skippedSgtSizeIds: Array.from(skippedAll), missingBarcodes, warehouses: results, primaryWarehouseId, lowStockThreshold });
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       if (recordStockFailure) await recordStockFailure(error);
