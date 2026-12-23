@@ -778,7 +778,7 @@ function renderFbsOrders(){
   setFbsView(fbsView);
   if(!fbsAutoPollTimer){
     fbsAutoPollTimer = setInterval(()=>{
-      if(document.getElementById('tab-fbs').classList.contains('active') && !fbsAssemblyScreenOpen()) refreshFbsOrders();
+      if(!window.__bulkAssembling && document.getElementById('tab-fbs').classList.contains('active') && !fbsAssemblyScreenOpen()) refreshFbsOrders();
     }, 30000);
   }
   if(Date.now()-fbsActiveLoad.updatedAt>=30000) void loadActiveFbsOrders();
@@ -2270,32 +2270,86 @@ function toggleAllFbsSelected(checked){
   renderFbsBody();
 }
 async function bulkAssembleSelectedFbsOrders(){
-  const clientId = document.getElementById('fbsClientSelect').value;
-  const rows = fbsOrders.filter(o=>(!clientId || o.clientId===clientId) && fbsTabOf(o)==='new' && fbsSelectedOrders.includes(o.orderId));
-  if(!rows.length) return;
-  if(window.__bulkAssembling){ toast('Сборка уже идёт — дождитесь окончания'); return; }
-  window.__bulkAssembling = true;
-  toast(`Собираем ${rows.length} заказ(ов)…`);
-  // Раньше заказы отправлялись строго по одному с паузой 300 мс (30 заказов ≈ минута).
-  // Теперь по 5 одновременно: WB спокойно выдерживает, а время сборки партии сокращается в разы.
-  // Первый заказ каждого клиента идёт отдельно (он создаёт поставку у WB — параллельно это даёт лишние поставки и лимит запросов 429),
-  // остальные — по 3 одновременно.
-  const firstDone = new Set();
-  const firstOrders = rows.filter(o=>{ if(firstDone.has(o.clientId)) return false; firstDone.add(o.clientId); return true; });
-  const restOrders = rows.filter(o=>!firstOrders.includes(o));
-  const runOne = async (order)=>{
-    try{ await finishAssembleOrder(order, null, true); }
-    catch(e){ console.error(e); toast(`Ошибка при сборке заказа №${order.orderId}: ${e.message||e}`); }
-  };
+  if(window.__bulkAssembling){toast('Сборка уже идёт');return;}
+  const user=currentUser,clientId=document.getElementById('fbsClientSelect').value;
+  const chosen=new Set(fbsSelectedOrders);
+  const rows=fbsOrders.filter(o=>(!clientId||o.clientId===clientId)&&fbsTabOf(o)==='new'&&chosen.has(o.orderId));
+  if(!rows.length)return;
+  const groups=new Map(), singles=[],done=new Set(),problems=[];
+  const banner=document.getElementById('wbBatchProgress');
+  const progress=msg=>{if(banner&&currentUser===user){banner.hidden=false;banner.textContent=msg;}};
+  for(const o of rows){
+    if(assemblingInFlight.has(o.orderId))continue;
+    const inv=o.barcode&&findInventoryItemByBarcode(o.barcode,o.clientName);
+    if(!inv||o.isB2b!==false||o.requiresKiz||inv.requiresKiz||inv.isKit||o.wbSupplyId||o.stockDeducted||!o.wbWarehouseId||o.barcode!==inv.barcode){singles.push(o);continue;}
+    const key=JSON.stringify([o.clientId,o.wbWarehouseId,inv.sku,inv.size,inv.warehouseId,o.barcode]);
+    if(!groups.has(key))groups.set(key,{inv,list:[]});
+    groups.get(key).list.push(o);
+  }
+  window.__bulkAssembling=true;
+  const report=()=>progress(`На сборке ${done.size} из ${rows.length} · не закрывайте страницу`);
+  report();
   try{
-    for(const o of firstOrders) await runOne(o);
-    let nextIdx = 0;
-    const worker = async ()=>{ while(nextIdx < restOrders.length) await runOne(restOrders[nextIdx++]); };
-    await Promise.all(Array.from({length: Math.min(3, restOrders.length)}, worker));
-  } finally { window.__bulkAssembling = false; }
-  fbsSelectedOrders = rows.filter(o=>fbsTabOf(o)==='new').map(o=>o.orderId);
-  if(!fbsSelectedOrders.length && rows.some(o=>fbsTabOf(o)==='confirm')) setFbsView('confirm');
-  else renderFbsBody();
+    for(const {inv,list} of groups.values()){
+      if(list.length===1){singles.push(...list);continue;}
+      for(let i=0;i<list.length;i+=25){
+        if(user!==currentUser)return;
+        const batch=list.slice(i,i+25).filter(o=>!assemblingInFlight.has(o.orderId)&&fbsTabOf(o)==='new');
+        if(!batch.length)continue;
+        batch.forEach(o=>assemblingInFlight.add(o.orderId));
+        try{
+          const {data,error}=await sb.functions.invoke('wb-orders-ts',{body:{action:'assemble_batch',clientId:batch[0].clientId,ids:batch.map(o=>o.orderId),sku:inv.sku,size:inv.size||'',warehouse:inv.warehouseId||'MAIN'}});
+          if(user!==currentUser)return;
+          if(error||data?.error)throw new Error(await extractEdgeFunctionError(data,error));
+          if(data?.individual){singles.push(...batch);continue;}
+          if(!Array.isArray(data?.confirmed))throw new Error('Нет подтверждения WB');
+          const accepted=new Set(data.confirmed.map(Number)),charges=[];
+          for(const o of batch){
+            if(!accepted.has(Number(o.orderId)))continue;
+            const patch={supplierStatus:'confirm',wbSupplyId:data.wbSupplyId,stockDeducted:true};
+            Object.assign(o,patch);
+            const live=fbsOrders.find(x=>x.orderId===o.orderId&&x.clientId===o.clientId);
+            if(live)Object.assign(live,patch);
+            done.add(o.orderId);
+            if(inv.dims?.l&&inv.dims.w&&inv.dims.h){
+              const liters=inv.dims.l*inv.dims.w*inv.dims.h/1000;
+              const amount=getFbsTariffPrice(o.clientId,liters);
+              if(amount!==null)charges.push({id:'FBS-SHIP-'+o.orderId,type:'income',category:'Отгрузка FBS',amount,description:`Отгрузка FBS №${o.orderId} · ${liters.toFixed(2)} л`,client_id:o.clientId,client_name:o.clientName,date:new Date().toISOString().slice(0,10),warehouse_id:inv.warehouseId||'MAIN',employee_id:user.id,employee_name:user.name});
+            }
+          }
+          report();
+          if(charges.length){
+            const bill=await sb.from('dds_entries').upsert(charges,{onConflict:'id',ignoreDuplicates:true}).select('*');
+            if(bill.error)problems.push('Проверьте начисления ДДС по партии '+batch[0].orderId);
+            else if(currentUser===user)for(const d of bill.data||[])if(!ddsEntries.some(e=>e.id===d.id))ddsEntries.unshift(mapDdsEntry(d));
+          }
+          if(data.problem){
+            if(!data.problem.includes('Недостаточно товара'))throw new Error(data.problem);
+            problems.push(data.problem);break;
+          }
+        }finally{batch.forEach(o=>assemblingInFlight.delete(o.orderId));}
+      }
+    }
+    for(const o of singles){
+      if(user!==currentUser)return;
+      await finishAssembleOrder(o,null,true);
+      if(fbsTabOf(o)==='confirm')done.add(o.orderId);
+      report();
+    }
+  }catch(e){problems.push((e.message||String(e))+' · Сверьте статусы WB перед повтором');}
+  finally{
+    try{
+      if(user===currentUser){
+        await Promise.allSettled([loadInventory(),loadActiveFbsOrders()]);
+        if(user===currentUser){
+          fbsSelectedOrders=fbsOrders.filter(o=>chosen.has(o.orderId)&&!done.has(o.orderId)&&fbsTabOf(o)==='new').map(o=>o.orderId);
+          progress(`Подтверждено ${done.size} из ${rows.length}. Осталось в новых ${fbsSelectedOrders.length}. `+problems.slice(0,4).join(' · '));
+          if(!fbsSelectedOrders.length&&done.size)setFbsView('confirm');else renderFbsBody();
+          void refreshWbShortageAlert();
+        }
+      }
+    }finally{window.__bulkAssembling=false;}
+  }
 }
 async function extractEdgeFunctionError(data, error, fallback){
   let msg = data && data.error ? data.error : (error ? error.message : (fallback||'ошибка'));
@@ -2383,7 +2437,7 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
   }
   assemblingOrder = null;
   toast(`Отправляем заказ №${order.orderId} на сборку…`);
-  renderFbsBody();
+  if(!skipViewSwitch) renderFbsBody();
 
   // WB иногда отвечает 429 «Too Many Requests» (лимит запросов) — это не отказ по заказу: ждём и повторяем до 4 раз, без автоматического возврата товара
   const invokeAssemble = async ()=>{
@@ -2478,14 +2532,14 @@ async function finishAssembleOrder(order, kizCode, skipViewSwitch){
     if(data.kizStatus === 'attached') toast(`Заказ №${order.orderId}: КИЗ прикреплён и подтверждён у WB ✅`);
     else if(data.kizStatus === 'pending'){ toast(`Заказ №${order.orderId}: КИЗ отправлен, WB ещё проверяет — можно продолжать ⏳`); watchPendingKiz(order); }
     else if(data.kizStatus === 'verify_failed') toast(`Заказ №${order.orderId}: собран, но КИЗ WB не подтвердил — ${data.warning||'проверьте вручную'} ⚠`);
-    if(skipViewSwitch) renderFbsBody();
+    if(skipViewSwitch) return;
     else if(fbsView!=='confirm') setFbsView('confirm');
     else renderFbsBody();
   }).catch(e=>{
     assemblingInFlight.delete(order.orderId);
     toast(`Сборка заказа №${order.orderId}: ${e.message||e}. Товар остаётся заблокированным`);
     renderFbsBody();
-  }).finally(()=>loadInventory().catch(console.error));
+  }).finally(()=>skipViewSwitch?undefined:loadInventory().catch(console.error));
 }
 async function cancelFbsOrder(orderId){
   const order = fbsOrders.find(o=>o.orderId===orderId);
