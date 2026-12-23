@@ -535,29 +535,48 @@ function setDashboardPeriod(days){
   document.getElementById('dashDateFrom').value = from.toISOString().slice(0,10);
   loadDashboard();
 }
+function updateDashFbsPanel(){
+  const panel=document.getElementById('dashFbsPanel');
+  if(panel)panel.outerHTML=renderDashFbsPanel();
+}
+let dashStatsAbort, dashFbsAbort;
+async function dashRequest(name,args,controller){
+  let timer;
+  try{
+    const timeout=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{reject(new Error('Превышено время ожидания'));controller.abort();},20000);
+    });
+    const result=await Promise.race([sb.rpc(name,args).abortSignal(controller.signal),timeout]);
+    if(result.error||result.data==null)throw result.error||new Error('Нет ответа');
+    return result.data;
+  }finally{clearTimeout(timer);}
+}
 async function loadDashboard(){
-  const loadId = ++dashboardLoadId;
-  const fbsLoadId = ++dashFbsLoadId;
-  const body = document.getElementById('dashboardBody');
-  let from = document.getElementById('dashDateFrom').value;
-  let to = document.getElementById('dashDateTo').value;
-  if(!from || !to){
-    const now = new Date(); const past = new Date(); past.setDate(past.getDate()-29);
-    to = now.toISOString().slice(0,10); from = past.toISOString().slice(0,10);
-    document.getElementById('dashDateFrom').value = from;
-    document.getElementById('dashDateTo').value = to;
+  const loadId=++dashboardLoadId,user=currentUser;
+  dashStatsAbort?.abort();dashFbsAbort?.abort();++dashFbsLoadId;
+  const controller=dashStatsAbort=new AbortController();
+  const body=document.getElementById('dashboardBody');
+  let from=document.getElementById('dashDateFrom').value,to=document.getElementById('dashDateTo').value;
+  if(!from||!to){
+    const today=new Date(),start=new Date();start.setDate(start.getDate()-29);
+    from=start.toISOString().slice(0,10);to=today.toISOString().slice(0,10);
+    document.getElementById('dashDateFrom').value=from;
+    document.getElementById('dashDateTo').value=to;
   }
-  body.innerHTML = `<div class="panel empty">Загрузка…</div>`;
-  const [statsRes, fbsRes] = await Promise.all([
-    sb.rpc('get_dashboard_stats', { p_date_from: from, p_date_to: to }),
-    loadDashFbsData(from, to, dashFbsClient, dashFbsDateBasis)
-  ]);
-  if(loadId!==dashboardLoadId) return;
-  const { data, error } = statsRes;
-  if(error){ console.error(error); body.innerHTML = `<div class="panel empty">Не удалось загрузить аналитику</div>`; return; }
-  if(fbsLoadId===dashFbsLoadId) dashboardFbs = fbsRes;
-  dashboardStats = data;
-  renderDashboard(data);
+  dashboardStats=null;dashboardFbs={loading:true};
+  if(from>to){body.textContent='Дата начала должна быть не позже даты окончания';return;}
+  body.innerHTML='<div class="panel empty" id="dashSummaryStatus" role="status">Загрузка сводки…</div>'+renderDashFbsPanel();
+  void refreshDashFbs();
+  try{
+    const data=await dashRequest('get_dashboard_stats',{p_date_from:from,p_date_to:to},controller);
+    if(loadId!==dashboardLoadId||user!==currentUser)return;
+    renderDashboard(data);dashboardStats=data;
+  }catch(e){
+    if(loadId!==dashboardLoadId||user!==currentUser)return;
+    console.error(e);
+    const status=document.getElementById('dashSummaryStatus');
+    if(status)status.innerHTML='Не удалось загрузить сводку. <button class="btn btn-ghost" onclick="loadDashboard()">Повторить</button>';
+  }
 }
 function setDashFbsClient(name){
   dashFbsClient = name || '';
@@ -569,31 +588,27 @@ function setDashFbsDateBasis(basis){
   return refreshDashFbs();
 }
 async function refreshDashFbs(){
-  const loadId = ++dashFbsLoadId;
-  const from = document.getElementById('dashDateFrom').value;
-  const to = document.getElementById('dashDateTo').value;
-  dashboardFbs = {loading:true};
-  updateDashFbsPanel();
-  const fbs = await loadDashFbsData(from, to, dashFbsClient, dashFbsDateBasis);
-  if(loadId!==dashFbsLoadId) return;
-  dashboardFbs = fbs;
-  updateDashFbsPanel();
-}
-function updateDashFbsPanel(){
-  const panel = document.getElementById('dashFbsPanel');
-  if(panel) panel.outerHTML = renderDashFbsPanel();
-}
-async function loadDashFbsData(from, to, clientName, basis){
-  const shipped = basis==='shipped';
-  const rpc = shipped ? 'get_fbs_shipments_stats' : 'get_fbs_orders_stats';
-  const showRevenue = hasPermission('dds');
-  const [orders, accrualRevenue] = await Promise.all([
-    sb.rpc(rpc, {p_date_from:from,p_date_to:to,p_client_name:clientName || null}),
-    showRevenue && !shipped ? loadDashFbsRevenue(from, to, clientName) : null
-  ]);
-  if(orders.error) console.error(orders.error);
-  const revenue = shipped && showRevenue ? (orders.data?.revenue ?? {error:true}) : accrualRevenue;
-  return {orders:orders.error ? null : orders.data,revenue,from,to,clientName,basis};
+  const id=++dashFbsLoadId,user=currentUser;
+  dashFbsAbort?.abort();
+  const controller=dashFbsAbort=new AbortController();
+  const from=document.getElementById('dashDateFrom').value,to=document.getElementById('dashDateTo').value;
+  const clientName=dashFbsClient,basis=dashFbsDateBasis,shipped=basis==='shipped',show=hasPermission('dds');
+  if(!from||!to||from>to)return;
+  const args={p_date_from:from,p_date_to:to,p_client_name:clientName||null};
+  const state={from,to,clientName,basis,loading:true,revenue:show&&!shipped?{loading:true}:null};
+  function paint(){
+    if(id!==dashFbsLoadId||user!==currentUser)return;
+    dashboardFbs=state;
+    const panel=document.getElementById('dashFbsPanel');
+    if(panel)panel.outerHTML=renderDashFbsPanel();
+  }
+  paint();
+  const tasks=[dashRequest(shipped?'get_fbs_shipments_stats':'get_fbs_orders_stats',args,controller)
+    .then(data=>{state.orders=data;if(shipped&&show)state.revenue=data.revenue||{error:true};})
+    .catch(()=>{state.orders=null;}).finally(()=>{state.loading=false;paint();})];
+  if(show&&!shipped)tasks.push(dashRequest('dashboard_fbs_accruals',args,controller)
+    .then(data=>{state.revenue=data;}).catch(()=>{state.revenue={error:true};}).finally(paint));
+  await Promise.all(tasks);
 }
 async function downloadDashFbsExcel(){
   const from = document.getElementById('dashDateFrom').value;
@@ -635,33 +650,13 @@ async function downloadDashFbsExcel(){
   XLSX.utils.book_append_sheet(workbook,sheet,'Заказы по дням');
   XLSX.writeFile(workbook,`FBS_${shipped?'отгрузка':'создание'}_${firstDay}_${lastDay}.xlsx`);
 }
-async function loadDashFbsRevenue(from, to, clientName){
-  const warehouse = myWarehouseId();
-  const sums = {total:0,wb:0,ozon:0};
-  const pageSize = 500;
-  for(let offset=0;;offset+=pageSize){
-    let query = sb.from('dds_entries').select('id,amount').eq('type','income').eq('category','Отгрузка FBS')
-      .gte('date',from).lte('date',to).order('id');
-    if(clientName) query = query.eq('client_name',clientName);
-    if(warehouse==='MAIN') query = query.or('warehouse_id.eq.MAIN,warehouse_id.is.null');
-    else if(warehouse) query = query.eq('warehouse_id',warehouse);
-    const {data,error} = await query.range(offset,offset+pageSize-1);
-    if(error){ console.error(error); return {error:true}; }
-    for(const {id,amount} of data){
-      const kopeks = Math.round(Number(amount)*100);
-      sums.total += kopeks;
-      if(id.startsWith('FBS-SHIP-') || id.startsWith('FILE-SHIP-wb-')) sums.wb += kopeks;
-      if(id.startsWith('OZON-SHIP-') || id.startsWith('FILE-SHIP-ozon-')) sums.ozon += kopeks;
-    }
-    if(data.length<pageSize) return sums;
-  }
-}
 const FBS_WB_COLOR = '#A33FB0';
 const FBS_OZON_COLOR = '#1F6FEB';
 function renderDashFbsRevenue(revenue, shipped){
   if(!revenue) return '';
+  if(revenue.loading)return '<div role="status">Загрузка выручки…</div>';
   const heading = `<div class="eyebrow" style="margin-bottom:8px">Выручка FBS · ${shipped?'по дате отгрузки, МСК':'по дате начисления в ДДС'}</div>`;
-  if(revenue.error) return `${heading}<div style="color:var(--ink-faint);font-size:13px;margin-bottom:14px">Не удалось загрузить выручку FBS</div>`;
+  if(revenue.error) return `${heading}<div style="color:var(--ink-faint);font-size:13px;margin-bottom:14px">Не удалось загрузить выручку FBS <button class="btn btn-ghost" onclick="refreshDashFbs()">Повторить</button></div>`;
   const rubles = amount => `${(amount/100).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`;
   if(shipped) return `${heading}<div class="stat-row" style="margin-bottom:14px">
     <div class="stat"><div class="val" style="color:${FBS_WB_COLOR}">${rubles(revenue.wb)}</div><div class="lbl">Начислено в ДДС за отгруженные заказы Wildberries</div></div>
@@ -722,7 +717,7 @@ function renderDashFbsPanel(){
       <div class="stat"><div class="val" style="color:${FBS_OZON_COLOR}">${f.ozon.total.toLocaleString('ru-RU')}</div><div class="lbl">Ozon · из них отменено ${f.ozon.cancelled.toLocaleString('ru-RU')}</div></div>
       <div class="stat"><div class="val">${total.toLocaleString('ru-RU')}</div><div class="lbl">Всего заказов FBS</div></div>
       <div class="stat"><div class="val">${(total - canceled).toLocaleString('ru-RU')}</div><div class="lbl">Без отменённых</div></div>
-    </div>` : `<div style="color:var(--ink-faint);font-size:13px">Не удалось загрузить заказы FBS</div>`}
+    </div>` : `<div style="color:var(--ink-faint);font-size:13px">Не удалось загрузить заказы FBS <button class="btn btn-ghost" onclick="refreshDashFbs()">Повторить</button></div>`}
     ${renderDashFbsRevenue(dashboardFbs?.revenue, shipped)}
     ${f ? `<div style="font-size:12px;color:var(--ink-faint);margin-bottom:6px"><span style="color:${FBS_WB_COLOR}">■</span> Wildberries${shipped?' · отгружено заказов в день':` &nbsp; <span style="color:${FBS_OZON_COLOR}">■</span> Ozon · заказов в день`}</div>
     ${renderFbsOrdersChart(f.byDay, 900, 190, !shipped)}` : ''}
