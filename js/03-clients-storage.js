@@ -403,14 +403,19 @@ function withButtonLoading(btn, loadingText, fn){
     btn.innerHTML = original;
   });
 }
-async function pushStocksToWb(clientId){
+async function pushStocksToWb(clientId, replenish=false){
   const c = clients.find(x=>x.id===clientId);
   if(!c?.wbConnected || !c.wbWarehouseId || c.wbAutoSync!==true) return;
+  let replenishBarcode;
+  if(replenish){
+    replenishBarcode=prompt('Введите штрихкод товара после приёмки или возврата. Перед этим сверьте новые заказы WB.')?.trim();
+    if(!replenishBarcode || !confirm('Выставить доступный остаток WMS для '+replenishBarcode+' на выбранных складах WB клиента '+c.name+'? Количество на WB может увеличиться.'))return;
+  }
   const btn = typeof event!=='undefined' && event ? event.target.closest('button') : null;
   await withButtonLoading(btn, '⏳ Отправляю…', async ()=>{
     toast('Отправляем остатки на Wildberries…');
     try{
-      const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks_manual' } });
+      const { data, error } = await sb.functions.invoke('wb-sync-stocks-ts', { body: { clientId, action: 'push_stocks_manual', replenishBarcode } });
       if(error){
         const message = await extractFnErrorMessage(error);
         if(c && error.context?.status!==409){ c.wbLastSyncError = message; renderClients(); }
@@ -419,7 +424,7 @@ async function pushStocksToWb(clientId){
       }
       if(data && data.error){ if(c){ c.wbLastSyncError = data.error; renderClients(); } toast('WB: ' + data.error); return; }
       if(c){ c.wbLastSyncedAt = new Date().toISOString(); c.wbLastSyncError = null; renderClients(); }
-      toast(`Отправлено на WB: ${data.sent} поз.${data.skipped ? `, пропущено без штрихкода: ${data.skipped}` : ''}`);
+      toast(`Отправлено на WB: ${data.sent} поз.${data.blocked?' · Защита от увеличения: '+data.blocked:''}${data.skipped ? `, пропущено без штрихкода: ${data.skipped}` : ''}`);
     }catch(e){
       toast('Не удалось вызвать серверную функцию — она ещё не развёрнута в Supabase?');
     }
@@ -1011,7 +1016,7 @@ function renderClientDetail(body){
           <button class="btn ${c.ozonAutoSync?'btn-accent':'btn-ghost'}" aria-pressed="${c.ozonAutoSync===true}" ${!c.ozonWarehouseId && !c.ozonAutoSync?'disabled':''} onclick="toggleOzonStockTransfer('${c.id}',this)">
             Передача остатков Ozon · ${c.ozonAutoSync?'Вкл':'Выкл'}
           </button>
-          <span style="font-size:11px;color:var(--ink-faint)">${!c.ozonWarehouseId?'Укажите склад Ozon':c.ozonAutoSync?'Разрешена автоматическая и ручная отправка':'Автоматическая и ручная отправка заблокированы'}</span>
+          <span style="font-size:11px;color:var(--ink-faint)">${!c.ozonWarehouseId?'Укажите склад Ozon':c.ozonAutoSync?'Автоматически — только уменьшение. После приёмки или возврата подтвердите пополнение по штрихкоду.':'Автоматическая и ручная отправка заблокированы'}</span>
         </div>
         ${c.ozonWarehouseId ? `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -1069,10 +1074,13 @@ function renderClientDetail(body){
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <button class="btn btn-accent" ${c.wbWarehouseId && c.wbAutoSync?'':'disabled'} onclick="pushStocksToWb('${c.id}')">🔄 Обновить сейчас</button>
+        <button class="btn btn-ghost" ${c.wbWarehouseId && c.wbAutoSync?'':'disabled'} onclick="pushStocksToWb('${c.id}',true)">Пополнить по штрихкоду</button>
+        <button class="btn btn-ghost" onclick="showWbSendLog('${c.id}',this)">Журнал отправок WB</button>
         ${!c.wbWarehouseId ? '' : c.wbLastSyncError
           ? `<span style="font-size:11px;color:var(--warn)">⚠ ${escapeHtml(c.wbLastSyncError)}</span>`
           : c.wbLastSyncedAt ? `<span style="font-size:11px;color:var(--ink-faint)">остатки на WB обновлены ${timeAgoRu(c.wbLastSyncedAt)}</span>` : ''}
       </div>
+      <div class="wb-send-history" hidden style="max-height:300px;overflow:auto;font-size:13px;line-height:1.8"></div>
     </div>
     ` : ''}
   `;
@@ -1203,3 +1211,45 @@ function setStoragePeriod(kind){
   else { const r = periodRange(kind); f.value = r.from; t.value = r.to; }
   renderStorage();
 }
+
+(function wbStockGuardUi(){
+  let seq=0;
+  window.refreshWbShortageAlert=async function(){
+    const node=document.getElementById('wbStockShortages'), user=currentUser;
+    if(!node||!user||clientViewMode||!hasPermission('fbs'))return;
+    const run=++seq;
+    const {data,error}=await sb.rpc('wb_shortage_report');
+    if(run!==seq||user!==currentUser)return;
+    const rows=data||[];
+    node.hidden=!error&&!rows.length;
+    if(error){node.textContent='Не удалось проверить нехватку товара. Обновите раздел.';return;}
+    if(!rows.length){node.replaceChildren();return;}
+    const summary=document.createElement('strong');
+    summary.textContent='Не хватает товара для сборки · '+rows.reduce((n,r)=>n+Number(r.missing),0)+' шт. по всем клиентам';
+    node.replaceChildren(summary);
+    for(const row of rows){
+      const line=document.createElement('div');
+      line.textContent=row.client_name+' · '+row.product+(row.variant&&row.variant!=='0'?' / '+row.variant:'')+' — не хватает '+row.missing+' шт. (остаток '+row.physical+', WB '+row.wb_reserved+', Ozon '+row.oz_reserved+')';
+      node.append(line);
+    }
+  };
+  window.showWbSendLog=async function(id,btn){
+    const box=btn.parentElement.nextElementSibling;
+    if(!box?.classList.contains('wb-send-history'))return;
+    if(!box.hidden){box.hidden=true;return;}
+    box.hidden=false;box.textContent='Загрузка…';
+    const user=currentUser;
+    const {data,error}=await sb.from('wb_stock_send_log').select('created_at,warehouse_id,source,status,http_status,items').eq('client_id',id).order('created_at',{ascending:false}).limit(30);
+    if(user!==currentUser||!box.isConnected)return;
+    if(error||!data?.length){box.textContent=error?'Не удалось открыть журнал':'С момента включения журнала отправок не было';return;}
+    const states={pending:'Ответ не записан',unknown:'Ответ неизвестен',accepted:'Принято WB',rejected:'Ошибка WB'};
+    box.replaceChildren();
+    for(const r of data){
+      const d=document.createElement('details'),head=document.createElement('summary');
+      head.textContent=new Date(r.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК · '+r.warehouse_id+' · '+(states[r.status]||r.status)+' '+(r.http_status||'')+' · '+(r.source==='replenish'?'Пополнение':'Обновление')+' · '+r.items.length+' поз.';
+      d.append(head);
+      d.ontoggle=()=>{if(!d.open||d.children.length>1)return;for(const item of r.items){const p=document.createElement('div');p.textContent=(item.barcode||item.chrtId)+' · WB до отправки '+(item.previous??'нет данных')+' → отправлено '+item.amount;d.append(p);}};
+      box.append(d);
+    }
+  };
+})();
