@@ -773,6 +773,7 @@ function setFbsView(view){
   if(isFbsHistoryView()) void loadFbsOrderHistory();
 }
 function renderFbsOrders(){
+  void refreshWbShortageAlert();
   renderFbsClientSelect();
   setFbsView(fbsView);
   if(!fbsAutoPollTimer){
@@ -783,6 +784,7 @@ function renderFbsOrders(){
   if(Date.now()-fbsActiveLoad.updatedAt>=30000) void loadActiveFbsOrders();
 }
 async function refreshFbsOrders(){
+  void refreshWbShortageAlert();
   const supplyDates = fbsViewHasSupplyCards() ? loadFbsSupplyDates() : null;
   await loadActiveFbsOrders();
   if(isFbsHistoryView()) await loadFbsOrderHistory();
