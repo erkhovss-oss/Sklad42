@@ -2025,18 +2025,19 @@ function wizardAttachKiz(order, kizCode, norm){
   if(sendingFbsKiz.has(order.orderId)) return;
   sendingFbsKiz.add(order.orderId);
   toast(`Отправляем КИЗ на WB… (${kizCode.length} симв., разделителей GS: ${norm ? norm.gsCount : '?'}${norm && norm.restored ? ', восстановлены автоматически' : ''})`);
-  // Не ждём ответа WB: сразу открываем поиск следующего заказа, проверку КИЗ ведём в фоне.
-  // Если WB потом отвергнет код — громко сообщим и вернём этот заказ на экран.
-  const wasCurrent = assemblyModeQueue[assemblyModeIndex] === order;
-  let movedOn = false;
-  if(wasCurrent){ movedOn = true; wizardOrderDone(order); }
-  const backToOrder = (msg)=>{
-    playBeep('error');
-    toast(msg);
-    if(movedOn){ assemblyDoneIds.delete(order.orderId); order.pickedAt=null; sb.from('wb_orders').update({picked_at:null, picked_by:null}).eq('order_id', order.orderId).then(()=>{}); try{ openOrderInWizard(order, false); }catch(e){} }
-  };
-  sb.functions.invoke('wb-orders-ts', { body: { clientId: order.clientId, action:'attach_kiz', orderId: order.orderId, kizCode } }).then(({data, error})=>{
-    if(error || (data && data.error)){ backToOrder('⚠ Заказ №' + order.orderId + ': WB — ' + (data && data.error ? data.error : (error?error.message:'ошибка')) + '. КИЗ не принят, отсканируйте заново'); return; }
+  const backToOrder = (msg)=>{ playBeep('error'); toast(msg); };
+  sb.functions.invoke('wb-orders-ts', { body: { clientId: order.clientId, action:'attach_kiz', orderId: order.orderId, kizCode } }).then(async ({data, error})=>{
+    if(error || data?.error || !data?.kizStatus){
+      const status = error?.context?.status;
+      let reason = 'Нет подтверждения. Отложите товар с этикеткой и проверьте статус КИЗ перед повтором.';
+      if(status===401) reason='Войдите в WMS заново и проверьте статус КИЗ.';
+      else if([400,403,404,429,503].includes(status) || data?.error){
+        const body = await error?.context?.clone().json().catch(()=>null);
+        const detail = body?.error || data?.error;
+        if(typeof detail==='string') reason=detail.slice(0,200);
+      }
+      backToOrder('⚠ Заказ №' + order.orderId + ' · ' + reason); return;
+    }
     order.kizCode = kizCode;
     order.kizStatus = data.kizStatus;
     order.kizDecision = data.decision || null;
@@ -2058,7 +2059,10 @@ function wizardAttachKiz(order, kizCode, norm){
     if(statusDiv && assemblyModeQueue[assemblyModeIndex] === order) statusDiv.innerHTML = renderKizStatusLabel(order);
     // КИЗ принят (или WB ещё проверяет — досмотрим сами): заказ готов, открываем поиск следующего.
     // Если WB КИЗ не принял — остаёмся на заказе, чтобы сразу отсканировать другой код.
-    if(data.kizStatus !== 'verify_failed' && !movedOn && assemblyModeQueue[assemblyModeIndex] === order) wizardOrderDone(order);
+    if(data.kizStatus==='attached' || data.kizStatus==='pending'){
+      if(assemblyModeQueue[assemblyModeIndex] === order) wizardOrderDone(order);
+      else { assemblyDoneIds.add(order.orderId); markOrderPicked(order); }
+    }
   }).catch(()=>backToOrder('Не удалось получить ответ WB по КИЗ. Проверьте состояние заказа и повторите.'))
     .finally(()=>sendingFbsKiz.delete(order.orderId));
 }
