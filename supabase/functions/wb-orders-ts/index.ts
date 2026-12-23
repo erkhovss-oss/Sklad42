@@ -191,9 +191,14 @@ Deno.serve(async(req)=>{
     if(!ids) continue;
     if(orderId && ids.includes(orderId)) return {id:candidate,alreadyAttached:true};
     if(!ids.length)return {id:candidate,alreadyAttached:false};
-    const {data:attached,error}=await sb.from("wb_orders").select("order_id,wb_warehouse_id").eq("client_id",clientId).in("order_id",ids);
-    if(error) throw new Error("Не удалось проверить состав поставки: "+error.message);
-    if(attached&&attached.length===ids.length&&(!warehouseId||attached.every((z:any)=>String(z.wb_warehouse_id||"")===String(warehouseId))))return {id:candidate,alreadyAttached:false};
+    let matches=true;
+    for(let i=0;i<ids.length;i+=200){
+     const part=ids.slice(i,i+200);
+     const {data:attached,error}=await sb.from("wb_orders").select("order_id,wb_warehouse_id").eq("client_id",clientId).in("order_id",part);
+     if(error) throw new Error("Не удалось проверить состав поставки: "+error.message);
+     if(!attached||attached.length!==part.length||(warehouseId&&attached.some((z:any)=>String(z.wb_warehouse_id||"")!==String(warehouseId)))){matches=false;break;}
+    }
+    if(matches)return {id:candidate,alreadyAttached:false};
    }
    const {data:supplyName,error:nameError}=await sb.rpc("next_wb_supply_name",{p_client_id:clientId});
    if(nameError||!supplyName) throw new Error("Не удалось назначить номер поставки WB");
@@ -321,6 +326,50 @@ Deno.serve(async(req)=>{
     if(error) return json({error:error.message},409);
     const stockSyncError=data?.applied&&b.resolution==="restock"?await pushChangedStock(before):null;
     return json({ok:true,...data,stockSyncError});
+   }
+   case "assemble_batch":{
+    const ids=Array.isArray(b.ids)?[...new Set<number>(b.ids.map(Number))]:[];
+    if(!staffUid||!ids.length||ids.length>25||ids.some(id=>!Number.isSafeInteger(id)||id<=0))return json({error:"Некорректная партия"},400);
+    const warehouse=String(b.warehouse||"MAIN"),size=String(b.size??"");
+    const [emp,product,orders]=await Promise.all([
+     sb.from("employees").select("id,name,warehouse_id,role_id").eq("auth_user_id",staffUid).eq("active",true).single(),
+     sb.from("inventory").select("requires_kiz,is_kit,barcode,qty").eq("client_name",client.name).eq("sku",b.sku).eq("size",size).eq("warehouse_id",warehouse).single(),
+     sb.from("wb_orders").select("order_id,client_name,wb_warehouse_id,barcode,supplier_status,wb_status,requires_kiz,is_b2b,wb_supply_id").eq("client_id",clientId).in("order_id",ids)
+    ]);
+    if(emp.error||!emp.data)return json({error:"Сотрудник не найден"},403);
+    if(emp.data.warehouse_id&&emp.data.warehouse_id!==warehouse){
+     const role=await sb.from("roles").select("permissions").eq("id",emp.data.role_id).single();
+     if(!role.data?.permissions?.employees)return json({error:"Нет доступа к складу"},403);
+    }
+    if(orders.error||product.error)throw new Error("Не удалось проверить партию");
+    const wid=String(orders.data?.[0]?.wb_warehouse_id||"");
+    if(!allowedWarehouseIds.has(wid)||!product.data?.barcode||product.data.requires_kiz||product.data.is_kit||
+     orders.data.length!==ids.length||orders.data.some((o:any)=>o.client_name!==client.name||o.supplier_status!=="new"||isCanceled(o)||o.requires_kiz||o.is_b2b!==false||o.wb_supply_id||String(o.wb_warehouse_id)!==wid||o.barcode!==product.data.barcode))
+      return json({individual:true});
+    const supply=(await openSupply("main",wid,ids[0])).id;
+    const ready:number[]=[];
+    let problem="";
+    for(const id of ids){
+     const {data,error}=await sb.rpc("wb_fbs_deduct",{p_order_id:id,p_client_id:clientId,p_sku:b.sku,p_size:size,p_warehouse:warehouse,p_employee_id:emp.data.id,p_employee_name:emp.data.name});
+     if(error||!data){problem=error?.message||"Списание не подтверждено";break;}
+     ready.push(id);
+    }
+    if(!ready.length)return json({confirmed:[],problem});
+    const verified=await sb.from("wb_orders").select("order_id").eq("client_id",clientId).eq("supplier_status","new").is("wb_supply_id",null).in("order_id",ready).or(`wb_status.is.null,wb_status.not.in.(${canceledWbStatuses.join(",")})`);
+    if(verified.error||verified.data.length!==ready.length)throw new Error("Статус изменился после списания. Сверьте с WB");
+    let accepted=ready;
+    try{
+     await wb("/api/marketplace/v3/supplies/"+encodeURIComponent(supply)+"/orders","PATCH",{orders:ready});
+    }catch(error){
+     if(error instanceof WbRateLimitError)throw error;
+     const actual=new Set(await supplyOrderIds(supply));
+     accepted=ready.filter(id=>actual.has(id));
+     if(accepted.length!==ready.length)problem="WB не подтвердил часть партии. Сверьте статусы и повторите оставшиеся заказы";
+    }
+    if(!accepted.length)return json({confirmed:[],problem});
+    const result=await sb.from("wb_orders").update({supplier_status:"confirm",wb_supply_id:supply}).eq("client_id",clientId).eq("supplier_status","new").is("wb_supply_id",null).in("order_id",accepted).or(`wb_status.is.null,wb_status.not.in.(${canceledWbStatuses.join(",")})`).select("order_id");
+    if(result.error||result.data.length!==accepted.length)throw new Error("WB принял партию. Сверьте статусы перед повтором");
+    return json({confirmed:result.data.map((x:any)=>Number(x.order_id)),wbSupplyId:supply,problem});
    }
    case "deduct_fbs":{
     if(!staffUid) return json({error:"Требуется авторизация"},401);
