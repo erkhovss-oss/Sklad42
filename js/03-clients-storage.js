@@ -7,12 +7,12 @@ function createClient(){
   if(!name){ toast('Укажите название клиента'); return; }
   const id = 'CL-' + Date.now();
   const finalContact = contact || '—';
-  const newClient = {id, name, contact: finalContact, telegram:'', wbKey:'', wbConnected:false, wbAutoSync:false, wbProducts:[], storageLiters:0, pricePerLiter:3, receivingPricePerUnit:0, ozonClientId:'', ozonKey:'', ozonConnected:false, ozonAutoSync:false, ozonWarehouseId:''};
+  const newClient = {id, name, contact: finalContact, telegram:'', wbKey:'', wbConnected:false, wbAutoSync:false, wbProducts:[], storageLiters:0, pricePerLiter:0, receivingPricePerUnit:0, ozonClientId:'', ozonKey:'', ozonConnected:false, ozonAutoSync:false, ozonWarehouseId:''};
   clients.push(newClient);
   showingNewClientForm = false;
-  toast('Клиент добавлен');
+  toast('Клиент добавлен. Хранение — 0 ₽. Укажите тариф в карточке клиента.');
   renderClients();
-  sb.from('clients').insert({id, name, contact: finalContact, telegram:'', storage_liters:0, price_per_liter:3, wb_auto_sync:false, ozon_auto_sync:false}).then(({error})=>{
+  sb.from('clients').insert({id, name, contact: finalContact, telegram:'', storage_liters:0, price_per_liter:0, wb_auto_sync:false, ozon_auto_sync:false}).then(({error})=>{
     if(error){ console.error(error); toast('Не удалось сохранить клиента в базе'); }
   });
 }
@@ -855,7 +855,7 @@ function renderClientDetail(body){
         </div>
         <div>
           <div class="eyebrow" style="margin-bottom:6px">Цена за литр, ₽/сутки</div>
-          <input class="search mono" id="tariffPrice-${c.id}" type="number" min="0" step="0.1" value="${c.pricePerLiter}" style="width:150px">
+          <input class="search mono" id="tariffPrice-${c.id}" type="number" min="0" step="0.01" value="${c.pricePerLiter}" style="width:150px">
         </div>
         <button class="btn btn-primary" onclick="saveTariff('${c.id}')">Сохранить цену</button>
       </div>
