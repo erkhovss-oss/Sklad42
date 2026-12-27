@@ -546,13 +546,16 @@ function saveSupplyItemCounts(supplyId, item){
     .eq('supply_id', supplyId).eq('sku', item.sku);
   return item.size ? q.eq('size', item.size) : q.is('size', null);
 }
-function adjustSupplyItem(supplyId, idx, delta){
+async function adjustSupplyItem(supplyId, idx, delta){
   const supply = supplies.find(s=>s.id===supplyId);
   const item = supply?.items[idx];
   if(!item) return;
   const sku = item.sku;
   const size = item.size||'';
   const toBrak = !!receivingToBrak[supplyId];
+  if(holdBusy)return toast('Дождитесь сохранения приёмки');
+  if(!await lockReceiptMode(supply))return;
+  if(supply.holdForClient&&!toBrak)return receiveHeld(supply,item,delta);
   const warehouseId = toBrak ? 'BRAK' : (supply.warehouseId || 'MAIN');
   const defect = Math.min(item.defectQty||0, item.receivedQty);
   let diff;
@@ -589,7 +592,7 @@ function adjustSupplyItem(supplyId, idx, delta){
 // Приёмка без сканера: количество вводится вручную в строке товара (для товаров без штрихкода).
 // mode 'add'  — прибавить введённое число (отрицательное — убрать);
 // mode 'rest' — принять весь остаток по плану (план − уже принято).
-function addSupplyManualQty(supplyId, idx, mode){
+async function addSupplyManualQty(supplyId, idx, mode){
   const supply = supplies.find(s=>s.id===supplyId);
   const item = supply && supply.items[idx];
   if(!item) return;
@@ -604,10 +607,10 @@ function addSupplyManualQty(supplyId, idx, mode){
     if(!raw || !Number.isInteger(delta) || delta === 0){ toast('Введите целое количество, например 24'); if(el) el.focus(); return; }
     if(Math.abs(delta) > 100000){ toast('Слишком большое количество — проверьте число'); return; }
   }
-  adjustSupplyItem(supplyId, idx, delta);
+  await adjustSupplyItem(supplyId, idx, delta);
   const searchEl = document.getElementById('supplyItemsSearch');
   if(searchEl){ searchEl.focus(); searchEl.select(); }
-  if(supply.requiresKiz && delta > 0) toast('Принято вручную — КИЗ по этим единицам не фиксируются');
+  if(!supply.holdForClient && supply.requiresKiz && delta > 0) toast('Принято вручную — КИЗ по этим единицам не фиксируются');
 }
 // Поиск по строкам поставки при приёмке: фильтр работает прямо в списке (без перерисовки окна),
 // поэтому ввод не сбивается. Ищет по названию, артикулу, штрихкоду и размеру; слова — в любом порядке.
@@ -636,6 +639,8 @@ function focusFirstSupplyItemQty(){
   if(inp) inp.focus();
 }
 function finishSupplyReceiving(id){
+  if(holdBusy)return toast('Дождитесь сохранения приёмки');
+  if(supplies.find(s=>s.id===id)?.holdForClient)return finishHeld(id);
   const supply = supplies.find(s=>s.id===id);
   const mismatches = supply.items.filter(i=>i.receivedQty !== i.qty);
   const defectTotal = supply.items.reduce((a,i)=>a+Math.min(i.defectQty||0, i.receivedQty),0);
@@ -1036,6 +1041,7 @@ function generateSupplyActPdf(id){
   win.document.close();
 }
 function renderSupplyDeleteControl(s){
+  if(s.holdForClient&&s.items.some(x=>x.receivedQty))return '';
   if(deletingSupplyId === s.id){
     return `
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--warn-bg);border-radius:8px">
@@ -1070,7 +1076,7 @@ function renderSupplyReceivingPanel(s){
     return `
       <div style="border-top:1px solid var(--line);padding:16px 18px;background:var(--panel)" onclick="event.stopPropagation()">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
-          <div class="eyebrow">Итог приёмки</div>
+          <div class="eyebrow">Итог приёмки ${s.holdForClient?'· Разрешения в «Остатки → Карантин»':''}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span style="font-size:12px;color:var(--ink-soft)">№ УПД:</span>
             <input class="search mono" id="updNumber-${s.id}" value="${s.updNumber||''}" placeholder="напр. УПД-000123" style="width:170px">
@@ -1156,6 +1162,7 @@ function renderSupplyReceivingPanel(s){
         ${renderSupplyDeleteControl(s)}
       </div>
 
+      ${holdChoice(s)}
       ${renderScanScoreboard()}
 
       <div class="eyebrow" style="margin:16px 0 8px 0">Сканирование${s.requiresKiz?' · требует КИЗ':''}</div>
@@ -1260,6 +1267,7 @@ function supplyStatusInfo(s){
   if(s.status==='received'){ label='Принята'; cls='shipped'; }
   else if(totalReceived>0){ label='В работе'; cls='assembling'; }
   else { label='Едет'; cls='planned'; }
+  if(s.holdForClient)label+=' · с карантином';
   return {totalQty, totalReceived, hasMismatch, label, cls};
 }
 function renderSupplies(){
@@ -1527,6 +1535,9 @@ async function finalizeSupplyItemReceipt(supply, item, barcode, kizCode){
   const sku = item.sku;
   const size = item.size || '';
   const toBrak = !!receivingToBrak[supply.id];
+  if(holdBusy){playBeep('error');toast('Идёт запись. Повторите после сигнала');return}
+  if(!await lockReceiptMode(supply)){renderSuppliesTableWrap();return}
+  if(supply.holdForClient&&!toBrak)return receiveHeld(supply,item,1,kizCode,true);
   const warehouseId = toBrak ? 'BRAK' : (supply.warehouseId || 'MAIN');
   const wasOver = item.receivedQty > item.qty;
   item.receivedQty++;
@@ -1604,6 +1615,11 @@ function removeKizScan(supplyId, kizCode, silent){
   const idx = kizScans.findIndex(k=>k.supplyId===supplyId && k.kizCode===kizCode);
   if(idx===-1) return;
   const scan = kizScans[idx];
+  if(supply.holdForClient&&!scan.isDefect){
+    if(supply.status==='received')return toast('Приёмка закрыта');
+    const line=supply.items.find(x=>x.sku===scan.sku&&(x.size||'')===(scan.size||''));
+    return receiveHeld(supply,line,-1,kizCode);
+  }
   kizScans.splice(idx,1);
 
   const item = supply.items.find(i=>i.sku===scan.sku && (i.size||'')===(scan.size||'')) || supply.items.find(i=>i.sku===scan.sku);
@@ -1629,6 +1645,7 @@ function removeKizScan(supplyId, kizCode, silent){
   }
 }
 async function removeAllKizScans(supplyId){
+  if(supplies.find(s=>s.id===supplyId)?.holdForClient)return toast('В карантине удаляйте КИЗ по одному до завершения приёмки');
   const count = kizScans.filter(k=>k.supplyId===supplyId).length;
   if(!count){ toast('Нечего удалять'); return; }
   if(!await customConfirm(`Удалить все ${count} отсканированных КИЗ по этой поставке? Количество по каждой позиции будет уменьшено соответственно. Отменить нельзя.`)) return;

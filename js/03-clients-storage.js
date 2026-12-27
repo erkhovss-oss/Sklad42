@@ -21,7 +21,7 @@ function backToClients(){ activeClientId = null; editingClientId = null; deletin
 function computeClientStorageLiters(clientName){
   return inventory
     .filter(i => i.client === clientName && i.dims && i.dims.l && i.dims.w && i.dims.h)
-    .reduce((sum, i) => sum + (i.dims.l * i.dims.w * i.dims.h / 1000) * i.qty, 0);
+    .reduce((sum, i) => sum + (i.dims.l * i.dims.w * i.dims.h / 1000) * physicalQty(i), 0);
 }
 function startEditClient(id){ editingClientId = id; deletingClientId = null; renderClients(); }
 function copyClientLink(id){
@@ -760,7 +760,7 @@ function renderClientsList(body){
 
   const cardsHtml = clients.length ? clients.map(c=>{
     const skus = inventory.filter(i=>i.client===c.name);
-    const totalQty = skus.reduce((s,i)=>s+i.qty,0);
+    const totalQty = skus.reduce((s,i)=>s+physicalQty(i),0);
     const liters = computeClientStorageLiters(c.name);
     return `
       <div class="order-card" onclick="openClient('${c.id}')">
@@ -782,8 +782,8 @@ function renderClientDetail(body){
   const c = clients.find(x=>x.id===activeClientId);
   if(!c){ activeClientId = null; renderClientsList(body); return; }
   const skus = inventory.filter(i=>i.client===c.name);
-  const totalQty = skus.reduce((s,i)=>s+i.qty,0);
-  const withoutDims = skus.filter(i=>i.qty>0 && !(i.dims && i.dims.l && i.dims.w && i.dims.h)).length;
+  const totalQty = skus.reduce((s,i)=>s+physicalQty(i),0);
+  const withoutDims = skus.filter(i=>physicalQty(i)>0 && !(i.dims && i.dims.l && i.dims.w && i.dims.h)).length;
   const liters = computeClientStorageLiters(c.name);
   const isEditing = editingClientId === c.id;
   const isDeleting = deletingClientId === c.id;

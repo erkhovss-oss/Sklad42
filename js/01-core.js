@@ -7,6 +7,8 @@ try{
   sb.auth.onAuthStateChange((event)=>{
     if(event === 'SIGNED_OUT'){
       currentUser = null;
+      const panel=document.getElementById('holdDetails');
+      if(panel){panel.open=false;document.getElementById('holdBody').textContent='';holdGroups=[];holdGeneration++;quickHold=false}
       try{ stopRealtime(); }catch(e){}
       if(typeof clearFboTab==='function') clearFboTab();
       if(typeof clearStaffWork==='function') clearStaffWork();
@@ -245,6 +247,12 @@ function renderScanScoreboard(){
 }
 function undoLastScan(){
   if(!scanHistory.length){ toast('Нечего отменять'); return; }
+  const last=scanHistory[scanHistory.length-1];
+  if(last.held){
+    const s=supplies.find(x=>x.id===last.supplyId);
+    if(!s||s.status==='received')return toast('Приёмка закрыта');
+    return receiveHeld(s,s.items.find(x=>x.sku===last.sku&&(x.size||'')===last.size),-1,last.kiz,false,true);
+  }
   const info = scanHistory.pop();
   const supply = supplies.find(s=>s.id===info.supplyId);
   if(!supply){ toast('Поставка не найдена'); return; }

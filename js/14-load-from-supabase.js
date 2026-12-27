@@ -38,7 +38,7 @@ async function loadEmployees(){
 async function loadInventory(){
   const { data, error } = await selectAll('inventory', [['sku',true],['client_name',true],['size',true],['warehouse_id',true]]);
   if(error){ console.error(error); return; }
-  inventory = data.map(i=>({sku:i.sku, name:i.name, qty:i.qty, client:i.client_name, size:i.size||'', warehouseId:i.warehouse_id||'MAIN', vendorCode:i.vendor_code, barcode:i.barcode, dims:i.dims, cell:i.cell||null, requiresKiz:i.requires_kiz||false, color:i.color||'', isKit:i.is_kit||false, kitMode:i.kit_mode||null, wbAllocatedQty:i.wb_allocated_qty||0, ozonAllocatedQty:i.ozon_allocated_qty||0, safetyBuffer:i.safety_buffer||0}));
+  inventory = data.map(i=>({sku:i.sku, name:i.name, qty:i.qty, heldQty:i.held_qty||0, client:i.client_name, size:i.size||'', warehouseId:i.warehouse_id||'MAIN', vendorCode:i.vendor_code, barcode:i.barcode, dims:i.dims, cell:i.cell||null, requiresKiz:i.requires_kiz||false, color:i.color||'', isKit:i.is_kit||false, kitMode:i.kit_mode||null, wbAllocatedQty:i.wb_allocated_qty||0, ozonAllocatedQty:i.ozon_allocated_qty||0, safetyBuffer:i.safety_buffer||0}));
 }
 async function loadInventoryBarcodes(){
   const { data, error } = await selectAll('inventory_barcodes', [['barcode',true],['client_name',true]]);
@@ -120,6 +120,7 @@ async function loadSupplies(){
   supplies = supplyRows.map(s=>({
     id: s.id,
     clientId: s.client_id,
+    holdForClient: !!s.hold_for_client, holdModeLocked: !!s.hold_mode_locked,
     clientName: s.client_name,
     status: s.status,
     updNumber: s.upd_number || '',

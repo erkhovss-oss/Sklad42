@@ -351,7 +351,7 @@ function renderInventory(){
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-            <div><div style="font-size:11px;color:var(--ink-faint);margin-bottom:2px">Кол-во</div><input class="search" type="number" min="0" style="width:90px" id="editQty-${escapeHtml(key)}" value="${i.isKit && i.kitMode!=='assembled' ? computeKitAvailability(i).available : i.qty}" ${i.isKit && i.kitMode!=='assembled' ? 'disabled title="Виртуальный набор — считается по составляющим"' : ''}></div>
+            <div><div style="font-size:11px;color:var(--ink-faint);margin-bottom:2px">Кол-во без карантина</div><input class="search" type="number" min="0" style="width:90px" id="editQty-${escapeHtml(key)}" value="${i.isKit && i.kitMode!=='assembled' ? computeKitAvailability(i).available : i.qty}" ${i.isKit && i.kitMode!=='assembled' ? 'disabled title="Виртуальный набор — считается по составляющим"' : ''}></div>
             <div><div style="font-size:11px;color:var(--ink-faint);margin-bottom:2px">Ячейка</div><input class="search mono" type="number" min="1" style="width:90px" id="editCell-${escapeHtml(key)}" value="${i.cell||''}"></div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
@@ -407,7 +407,7 @@ function renderInventory(){
         <td class="mono">${i.sku}</td>
         <td colspan="5">
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <span style="font-size:13px;color:var(--ink-soft)">Всего физически: ${i.qty} шт ·</span>
+            <span style="font-size:13px;color:var(--ink-soft)">Без карантина: ${i.qty} шт ·</span>
             <span style="font-size:12px">WB:</span>
             <input class="search mono" type="number" min="0" value="${i.wbAllocatedQty||0}" id="allocWb-${escapeHtml(key)}" style="width:70px;padding:6px 10px">
             <span style="font-size:12px">Ozon:</span>
@@ -446,7 +446,7 @@ function renderInventory(){
       <td data-label="Остаток" class="${(i.isKit&&i.kitMode!=='assembled'?computeKitAvailability(i).available:i.qty)<=3?'qty-low':''}">${
         i.isKit && i.kitMode!=='assembled'
           ? (()=>{ const av=computeKitAvailability(i); return `${av.available} шт <span style="font-size:10px;color:var(--accent)">🧩 виртуальный</span>${av.bottleneck?`<div style="color:var(--ink-faint);font-size:10px">лимит: ${escapeHtml(av.bottleneck.name)} (${av.bottleneck.have} шт)</div>`:''}`; })()
-          : `${i.qty} шт${i.isKit?' <span style="font-size:10px;color:var(--accent)">🧩 собран</span>':''}${i.dims&&i.dims.l&&i.dims.w&&i.dims.h ? `<span style="color:var(--ink-faint);font-size:11px"> · ${((i.dims.l*i.dims.w*i.dims.h/1000)*i.qty).toFixed(1)} л</span>` : ''}`
+          : `${i.heldQty?`<strong>Фактически ${physicalQty(i)} шт</strong><div style="color:#a34809;font-size:13px;font-weight:700">Карантин ${i.heldQty} шт</div><div>${reserveMap?'Без карантина':'Допущено к продаже'} ${i.qty} шт</div>`:i.qty+' шт'}${i.isKit?' <span style="font-size:10px;color:var(--accent)">🧩 собран</span>':''}${i.dims&&i.dims.l&&i.dims.w&&i.dims.h ? `<span style="color:var(--ink-faint);font-size:11px"> · ${((i.dims.l*i.dims.w*i.dims.h/1000)*physicalQty(i)).toFixed(1)} л</span>` : ''}`
       }${reserveMap ? reserveHtml(i, reserveMap) : ''}${splitModeClients.has(i.client) ? `
         <div style="font-size:11px;color:var(--ink-faint);margin-top:2px">
           WB: ${i.wbAllocatedQty||0} · Ozon: ${i.ozonAllocatedQty||0}${(i.wbAllocatedQty||0)+(i.ozonAllocatedQty||0)<i.qty ? ` · <span title="Физически лежит на складе, но пока не выделено ни под одну площадку — не видно ни на WB, ни на Ozon, пока не распределите">в запасе: ${i.qty-(i.wbAllocatedQty||0)-(i.ozonAllocatedQty||0)}</span>` : ''}${i.safetyBuffer?` · <span title="Всегда придерживается про запас, не показывается ни на одной площадке — защита на случай, если синхронизация не успеет">резерв: ${i.safetyBuffer}</span>`:''}
@@ -490,7 +490,14 @@ function renderInventory(){
   }).join('') || `<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>`;
 
   const statSource = (readOnly || clientFilter) ? rows : inventory;
-  const total = statSource.reduce((s,i)=>s+i.qty,0);
+  const total = statSource.reduce((s,i)=>s+physicalQty(i),0);
+  const holdBox=document.getElementById('holdDetails');
+  if(holdBox){
+    const held=statSource.filter(i=>!warehouseFilter||i.warehouseId===warehouseFilter).reduce((a,i)=>a+(i.heldQty||0),0);
+    holdBox.querySelector('summary').textContent='Карантин · '+held+' шт · Партии и история';
+    const scope=JSON.stringify([clientViewMode?.id,currentUser?.id,clientFilter,warehouseFilter]);
+    if(holdBox.dataset.scope!==scope){holdBox.dataset.scope=scope;holdGroups=[];holdGeneration++;document.getElementById('holdBody').textContent='';if(holdBox.open)loadHoldPanel()}
+  }
   const low = statSource.filter(i=>i.qty<=3).length;
   document.getElementById('invStats').innerHTML = `
     <div class="stat"><div class="val">${statSource.length}</div><div class="lbl">Позиций на складе</div></div>
@@ -650,6 +657,7 @@ function cancelDelete(){ deletingSku = null; renderInventory(); }
 function confirmDelete(key){
   const {sku, client, size, warehouseId} = parseItemKey(key);
   const item = findInventoryItem(sku, client, size, warehouseId);
+  if(item?.heldQty)return toast('Карточку с карантином удалить нельзя');
   inventory = inventory.filter(i=>itemKey(i)!==key);
   deletingSku = null;
   if(item){
@@ -816,6 +824,7 @@ function renderReceiving(mode){
           ${voiceRateSelectHtml(true)}
         </div>
 
+        ${holdChoice(null)}
         ${currentReceivingMode==='scan' ? `
           <div class="eyebrow" style="margin-top:16px">Штрихкод</div>
           <input class="scan-input" id="receiveScanInput" placeholder="Штрихкод…" style="margin-top:6px" autocomplete="off">
@@ -823,7 +832,7 @@ function renderReceiving(mode){
         ` : `
           <div class="eyebrow" style="margin-top:16px">Товар</div>
           <select id="receiveSelect" class="scan-input" style="margin-top:6px">
-            ${inventory.map(i=>`<option value="${escapeHtml(i.sku)}">${escapeHtml(i.sku)} — ${escapeHtml(i.name)}</option>`).join('')}
+            ${inventory.map(i=>`<option data-item="${escapeHtml(itemKey(i))}" value="${escapeHtml(i.sku)}">${escapeHtml([i.client,i.sku,i.name,i.size,i.warehouseId].filter(Boolean).join(" · "))}</option>`).join('')}
             <option value="__new__">+ Новый товар (создать)</option>
           </select>
           <div id="newSkuFields" style="display:none;margin-top:10px">
@@ -865,6 +874,11 @@ function renderReceiving(mode){
       const code = input.value.trim();
       input.value='';
       if(!code) return;
+      if(quickHold){
+        const found=inventory.filter(i=>i.barcode===code&&i.warehouseId!=='BRAK'&&(hasFullWarehouseAccess()||i.warehouseId===myWarehouseId()));
+        if(found.length!==1)return toast('Выберите товар вручную или используйте плановую поставку');
+        return receiveHeld(null,found[0],1);
+      }
       const item = inventory.find(i=>i.barcode===code);
       if(item){
         item.qty += 1;
@@ -902,6 +916,13 @@ function renderReceiving(mode){
 function submitManualReceipt(){
   const select = document.getElementById('receiveSelect');
   const qty = Math.max(1, parseInt(document.getElementById('receiveQty').value)||1);
+  if(quickHold){
+    const n=Number(document.getElementById('receiveQty').value);
+    if(!Number.isInteger(n)||n<1)return toast('Введите целое положительное количество');
+    const chosen=inventory.find(i=>itemKey(i)===select.selectedOptions[0]?.dataset.item);
+    if(!chosen||chosen.sku!==select.value||select.value==='__new__')return toast('Для нового товара создайте плановую поставку');
+    return receiveHeld(null,chosen,n);
+  }
   if(select.value==='__new__'){
     const code = document.getElementById('newSkuCode').value.trim().toUpperCase();
     const name = document.getElementById('newSkuName').value.trim();
@@ -912,7 +933,8 @@ function submitManualReceipt(){
     pushRecentAction({name, sku:code, qty, note:'новый товар, вручную'});
     toast(`Новый товар «${name}» принят: ${qty} шт`);
   } else {
-    const item = inventory.find(i=>i.sku===select.value);
+    const item=inventory.find(i=>itemKey(i)===select.selectedOptions[0]?.dataset.item);
+    if(!item)return toast('Обновите список товаров');
     item.qty += qty;
     logReceipt(item.sku, item.name, qty);
     pushRecentAction({name:item.name, sku:item.sku, qty, note:'вручную'});
@@ -1008,7 +1030,7 @@ function renderStockModal(){
         <div>
           <div style="font-size:19px;font-weight:700">Остаток по площадкам</div>
           <div style="font-size:12px;color:var(--ink-soft);margin-top:2px">${escapeHtml(item.name||item.sku)}${item.size?` · ${escapeHtml(item.size)}`:''} · <span class="mono">${escapeHtml(item.sku)}</span></div>
-          <div style="font-size:12px;color:var(--ink-soft)">Физически на складе: <b>${item.qty} шт</b></div>
+          <div style="font-size:12px;color:var(--ink-soft)">Без карантина: <b>${item.qty} шт</b></div>
         </div>
         <span style="cursor:pointer;font-size:20px;color:var(--ink-faint);line-height:1" onclick="closeStockModal()">×</span>
       </div>

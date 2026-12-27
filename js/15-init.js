@@ -19,7 +19,7 @@ async function enterClientPortal(token){
   const groupLabel = document.querySelector('.nav-group-label');
   if(groupLabel) groupLabel.textContent = 'Личный кабинет';
   const foot = document.querySelector('.sidebar-foot');
-  if(foot) foot.textContent = 'ТОЛЬКО ПРОСМОТР';
+  if(foot) foot.textContent = 'КАБИНЕТ КЛИЕНТА';
   const filterSelect = document.getElementById('invClientFilter');
   if(filterSelect) filterSelect.style.display = 'none';
   const cellFilterSelect = document.getElementById('invCellFilter');
@@ -32,7 +32,7 @@ async function enterClientPortal(token){
   const heading = document.querySelector('#tab-inventory h1');
   if(heading) heading.textContent = 'Остатки — ' + clientViewMode.name;
   const sub = document.querySelector('#tab-inventory .page-head p');
-  if(sub) sub.textContent = 'Только просмотр';
+  if(sub) sub.textContent = 'Разрешить продажу можно в разделе «Карантин»';
   renderPortalStorageStats();
   const requestedTab = requestedSidebarTab();
   switchTab(canOpenSidebarTab(requestedTab) ? requestedTab : 'inventory');
@@ -116,7 +116,7 @@ function renderPortalStorageStats(){
   if(!wrap || !clientViewMode) return;
   const liters = inventory
     .filter(i => i.dims && i.dims.l && i.dims.w && i.dims.h)
-    .reduce((sum, i) => sum + (i.dims.l * i.dims.w * i.dims.h / 1000) * i.qty, 0);
+    .reduce((sum, i) => sum + (i.dims.l * i.dims.w * i.dims.h / 1000) * physicalQty(i), 0);
   const pricePerLiter = clientViewMode.pricePerLiter || 0;
   const dailyCost = liters * pricePerLiter;
   wrap.style.display = 'flex';

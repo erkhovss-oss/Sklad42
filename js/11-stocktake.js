@@ -192,13 +192,13 @@ function computeStocktakeReconciliation(c){
     const key = it.sku+'~~'+it.clientName+'~~'+it.size;
     seen.add(key);
     const sysItem = scope.find(i=>i.sku===it.sku && (i.client||'')===(it.clientName||'') && (i.size||'')===(it.size||''));
-    const systemQty = sysItem ? sysItem.qty : 0;
+    const systemQty = sysItem ? physicalQty(sysItem) : 0;
     rows.push({sku:it.sku, name:it.name, size:it.size, barcode:it.barcode||(sysItem?sysItem.barcode:''), clientName:it.clientName, cell:it.cell, systemQty, countedQty:it.countedQty, diff: it.countedQty - systemQty});
   });
   scope.forEach(i=>{
     const key = i.sku+'~~'+(i.client||'')+'~~'+(i.size||'');
     if(seen.has(key)) return;
-    rows.push({sku:i.sku, name:i.name, size:i.size||'', barcode:i.barcode||'', clientName:i.client||'', cell:i.cell, systemQty:i.qty, countedQty:0, diff: -i.qty, notScanned:true});
+    rows.push({sku:i.sku, name:i.name, size:i.size||'', barcode:i.barcode||'', clientName:i.client||'', cell:i.cell, systemQty:physicalQty(i), countedQty:0, diff: -physicalQty(i), notScanned:true});
   });
   return rows.sort((a,b)=> Math.abs(b.diff) - Math.abs(a.diff));
 }
@@ -206,7 +206,11 @@ async function applyStocktakeCorrections(countId){
   const c = stocktakes.find(x=>x.id===countId);
   if(!c) return;
   if(!await customConfirm('Применить результаты инвентаризации к остаткам? Это изменит фактические количества на складе, действие нельзя отменить одной кнопкой.')) return;
+  await loadInventory();
   const rows = computeStocktakeReconciliation(c);
+  if(rows.some(r=>r.countedQty<(findInventoryItem(r.sku,r.clientName,r.size,c.warehouseId)?.heldQty||0))){
+    toast('Фактическое количество меньше карантина. Проверьте пересчёт.');return;
+  }
   rows.forEach(r=>{
     if(r.diff===0) return;
     let inv = findInventoryItem(r.sku, r.clientName, r.size, c.warehouseId);
@@ -215,7 +219,7 @@ async function applyStocktakeCorrections(countId){
       inventory.push(inv);
     }
     if(!inv) return;
-    inv.qty = r.countedQty;
+    inv.qty = r.countedQty-(inv.heldQty||0);
     logMovement(inv.sku, inv.name, r.diff, 'Инвентаризация — корректировка', inv.client, inv.size, inv.warehouseId||'MAIN');
   });
   c.status = 'completed';
