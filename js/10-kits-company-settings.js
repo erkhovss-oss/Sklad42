@@ -525,13 +525,38 @@ let kizDupLast = null;
 function kizDupLoadLib(){
   if(window.bwipjs) return Promise.resolve();
   if(!kizDupLibPromise){
-    kizDupLibPromise = new Promise((resolve, reject)=>{
-      const s = document.createElement('script');
-      s.src = KIZDUP_LIB_URL;
-      s.onload = ()=>resolve();
-      s.onerror = ()=>{ kizDupLibPromise = null; reject(new Error('Не загрузилась библиотека DataMatrix — проверьте интернет и повторите')); };
-      document.head.appendChild(s);
-    });
+    kizDupLibPromise = (async()=>{
+      const urls = [
+        KIZDUP_LIB_URL,
+        'https://unpkg.com/bwip-js@4.5.1/dist/bwip-js-min.js'
+      ];
+      let lastError = null;
+      for(const url of urls){
+        try{
+          await new Promise((resolve,reject)=>{
+            const s = document.createElement('script');
+            let settled = false;
+            const finish = (fn,value)=>{
+              if(settled) return;
+              settled = true;
+              clearTimeout(timer);
+              s.onload = null;
+              s.onerror = null;
+              if(!window.bwipjs && s.parentNode) s.parentNode.removeChild(s);
+              fn(value);
+            };
+            const timer = setTimeout(()=>finish(reject,new Error('Тайм-аут загрузки')),10000);
+            s.src = url;
+            s.onload = ()=>window.bwipjs ? finish(resolve) : finish(reject,new Error('Скрипт загружен, но библиотека недоступна'));
+            s.onerror = ()=>finish(reject,new Error('CDN недоступен'));
+            document.head.appendChild(s);
+          });
+          if(window.bwipjs) return;
+        }catch(e){ lastError = e; }
+      }
+      kizDupLibPromise = null;
+      throw new Error('Не удалось загрузить библиотеку штрихкодов (основной и резервный сервер). Проверьте соединение и повторите.');
+    })().catch(e=>{ kizDupLibPromise = null; throw e; });
   }
   return kizDupLibPromise;
 }
