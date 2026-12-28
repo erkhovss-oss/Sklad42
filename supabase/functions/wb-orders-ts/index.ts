@@ -671,18 +671,12 @@ Deno.serve(async(req)=>{
    if(!id||!kiz.trim())throw new Error("orderId и kizCode обязательны");
    const o=await getOrder(id);
    if(o.supplier_status!=="confirm")throw new Error("Сначала добавьте заказ в поставку (статус confirm)");
+   // Отправляем КИЗ в WB без второго синхронного запроса meta.
+   // Подтверждение WB приходит штатной фоновой сверкой recheck_pending_kiz.
    await wb("/api/v3/orders/"+id+"/meta/sgtin","PUT",{sgtins:[kiz]});
-   let status="pending",decision=null,warning=null;
-   try{
-    const d=await meta(id);
-    const item=(d.orders||[]).find((row:any)=>Number(row.id??row.orderId)===id);
-    if(item){
-     const codes=wbSgtinCodes(item);
-     if(codes?.some(code=>sameSgtin(kiz,code)) || (codes===null && !o.kiz_code)) ({status,decision}=kizVerdict(item));
-    }
-   }catch(e){warning="WB пока не вернул решение по маркировке";}
-   await updateOrder(id,{kiz_code:kiz,kiz_status:status,kiz_decision:decision,kiz_updated_at:new Date().toISOString(),requires_kiz:true});
-   return {ok:true,kizStatus:status,decision,warning};
+   const status="pending";
+   await updateOrder(id,{kiz_code:kiz,kiz_status:status,kiz_decision:null,kiz_updated_at:new Date().toISOString(),requires_kiz:true});
+   return {ok:true,kizStatus:status,decision:null,warning:null};
   }
  }catch(e){
   if(e instanceof WbRateLimitError) return json({error:e.message,code:"WB_RATE_LIMIT",retryAfterSeconds:e.retryAfterSeconds},429);
