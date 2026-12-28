@@ -1602,7 +1602,7 @@ function wizardCurrentOrder(){ return assemblyModeQueue[assemblyModeIndex] || nu
 async function wizardRenderBarcode(order){
   const box = document.getElementById('wizardBarcodeBox');
   if(!order || !box || !order.barcode) return;
-  try{ await kizDupLoadLib(); }catch(e){ box.innerHTML = `<span style="font-size:12px;color:var(--warn)">${escapeHtml(e.message)}</span>`; return; }
+  try{ await kizDupLoadLib(); }catch(e){ console.warn('Предпросмотр ШК недоступен; сканирование FBS продолжает работать:',e); box.innerHTML = '<span style="font-size:12px;color:var(--ink-soft)">Предпросмотр штрихкода временно недоступен. Можно продолжать сканирование.</span>'; return; }
   if(wizardCurrentOrder() !== order || document.getElementById('wizardBarcodeBox') !== box) return;   // пока грузилась библиотека, экран сменился
   try{
     const b = barcodeCanvasFor(order.barcode, 420, 26);
