@@ -361,6 +361,11 @@ export default {
               }
               if (resp.status === 200 || resp.status === 204) break;
               errText = await resp.text();
+              if (resp.status === 409) {
+                // Диагностика конфликта WB: сохраняем безопасную часть ответа без токенов.
+                const safeWbError = errText.replace(/Bearer\\s+\\S+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_=-]+/gi, '[скрыто]').slice(0, 1200);
+                console.warn('WB stock PUT conflict', { warehouseId, requestId: resp.headers.get('x-request-id'), body: safeWbError });
+              }
               if (resp.status !== 409) break;
               let bad: string[] = [];
               try {
