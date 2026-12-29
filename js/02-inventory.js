@@ -729,18 +729,20 @@ function logMovement(sku, name, delta, type, client, size, warehouseId){
   sb.from('movement_log').insert({sku, name, delta, type, client_name: client||null, size: size||null, employee_id: currentUser?currentUser.id:null, employee_name: currentUser?currentUser.name:null})
     .then(({error})=>{ if(error) console.error(error); })
     .catch(e=>{ console.error(e); toast('Нет связи с базой — запись истории не сохранилась'); });
-  applyInventoryDelta(sku, client, size, warehouseId, delta);
+  applyInventoryDelta(sku, client, size, warehouseId, delta, type);
 }
 // Атомарно меняет остаток НА delta (может быть отрицательным) через серверную функцию —
 // не «прочитал-изменил-записал» из браузера (это теряет параллельные изменения от
 // других сотрудников), а «прибавь N к тому, что реально сейчас в базе». Итоговое
 // значение из базы становится новым локальным qty — локальная копия не может
 // разойтись с базой навсегда, даже если гонка случилась.
-async function applyInventoryDelta(sku, client, size, warehouseId, delta){
+async function applyInventoryDelta(sku, client, size, warehouseId, delta, reason){
   const item = findInventoryItem(sku, client, size, warehouseId);
   if(!item) return;
   try{
-    const { data, error } = await sb.rpc('apply_inventory_delta', {
+    const addition = delta>0 && item.warehouseId!=='BRAK' && ['Приёмка','Ручная корректировка','Изменение карточки','Корректировка приёмки поставки'].includes(reason);
+    const { data, error } = await sb.rpc(addition?'tp_add_stock':'apply_inventory_delta', {
+      ...(addition?{p_reason:reason}:{}),
       p_sku: item.sku, p_client_name: item.client||'', p_size: item.size||'',
       p_warehouse_id: item.warehouseId||'MAIN', p_delta: delta,
       p_name: item.name, p_barcode: item.barcode||null
