@@ -214,6 +214,12 @@ export default {
         if (error) console.error('WB stock sync status could not be saved:', error.code);
       };
 
+      // Snapshot eligible events before reading availability under the client lease.
+      const {data: additions,error: additionsError}=await sb.from('wb_stock_additions')
+        .select('id,sku,barcode').eq('client_id',clientId).eq('warehouse_id',primaryWarehouseId)
+        .is('claimed_at',null).gt('created_at',new Date(Date.now()-1800000).toISOString())
+        .order('created_at').limit(1000);
+      if(additionsError) throw additionsError;
       const { data: availableRows, error: availErr } = await sb.rpc('get_available_stock', {
         p_client_name: client.name,
       });
@@ -304,13 +310,33 @@ export default {
               }
             }
           }
+          const credits = new Map<number, number>();
+          if(isPrimary && additions?.length){
+            const valid = new Set(requested.map((r:any)=>JSON.stringify([r.sku,String(r.barcode)])));
+            const ids = additions.filter(a=>valid.has(JSON.stringify([a.sku,a.barcode])) &&
+              bySize.has(sizeIds[a.barcode])).map(a=>a.id);
+            if(ids.length){
+              // Consume before PUT. An ambiguous timeout must never replay a credit.
+              const {data: claimed,error}=await sb.rpc('tp_claim_wb_additions',
+                {p_client:clientId,p_wh:warehouseId,p_ids:ids});
+              if(error) throw error;
+              for(const event of claimed){
+                const id=sizeIds[event.barcode];
+                if(event.reason.startsWith('backfill:') && (current.get(id)??0)>0) continue;
+                credits.set(id,(credits.get(id)??0)+event.units);
+              }
+            }
+          }
           const stocks = baseStocks.flatMap((row) => {
             const previous = current.get(row.chrtId);
             const lowStockSecondary = !isPrimary && row.amount <= lowStockThreshold;
             if (lowStockSecondary && previous === undefined) return [];
-            const amount = lowStockSecondary ? 0 : row.amount;
-            // Never replenish from a delayed order snapshot, including absent WB rows.
-            if (!replenish && amount > (previous ?? 0)) { blocked++; return []; }
+            let amount = lowStockSecondary ? 0 : row.amount;
+            if (!replenish && amount > (previous ?? 0)) {
+              const credit = credits.get(row.chrtId) ?? 0;
+              if(!credit){ blocked++; return []; }
+              amount = Math.min(amount,(previous ?? 0)+credit);
+            }
             return amount === previous ? [] : [{ chrtId: row.chrtId, amount }];
           });
           if (!stocks.length) {
