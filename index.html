@@ -777,6 +777,7 @@
               <option value="100">По 100</option>
               <option value="200">По 200</option>
             </select>
+            <button type="button" class="btn btn-ghost" id="invExportExcel" style="display:none" onclick="exportInventoryExcel()" title="Скачать все позиции по выбранным фильтрам, включая другие страницы">Скачать Excel</button>
           </div>
           <div class="stat-row" id="invStats"></div>
           <details class="panel" style="padding:14px 16px;margin:12px 0;overflow-wrap:anywhere" id="holdDetails" ontoggle="if(this.open)loadHoldPanel()">
@@ -1301,7 +1302,7 @@
 
 <script src="js/23-quarantine.js?v=20261227-hold1"></script>
 <script src="js/01-core.js?v=20261227-hold1"></script>
-<script src="js/02-inventory.js?v=20261229-add1"></script>
+<script src="js/02-inventory.js?v=20261231-excel1"></script>
 <script src="js/03-clients-storage.js?v=20261227-hold1"></script>
 <script src="js/04-outbound-supply.js?v=20261122c"></script>
 <script src="js/05-fbs.js?v=20261228-barcode-fallback"></script>
