@@ -220,6 +220,74 @@ function openInventoryMerge(key){
   };
   resetPair();dlg.showModal();
 }
+// Общая выборка для таблицы и Excel: пагинация применяется только при отображении.
+function filteredInventoryRows(q, clientFilter, cellFilter, warehouseFilter, readOnly, duplicateMatches){
+  return inventory.filter(i =>
+    (!invDuplicatesOnly || readOnly || duplicateMatches.has(itemKey(i))) &&
+    (i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q) || (i.barcode||'').toLowerCase().includes(q)) &&
+    (readOnly ? i.client === clientViewMode.name : (!clientFilter || i.client === clientFilter)) &&
+    (!cellFilter || String(i.cell)===cellFilter) &&
+    (!warehouseFilter || (i.warehouseId||'MAIN')===warehouseFilter)
+  ).sort((a,b)=>{
+    if(a.sku !== b.sku) return a.sku < b.sku ? -1 : 1;
+    return (a.size||'').localeCompare(b.size||'');
+  }).sort((a,b)=>{
+    if(!a.cell && !b.cell) return 0;
+    if(!a.cell) return 1;
+    if(!b.cell) return -1;
+    return a.cell - b.cell;
+  });
+}
+
+function exportInventoryExcel(){
+  if(clientViewMode || !hasPermission('inventory')) return;
+  if(typeof XLSX === 'undefined'){
+    toast('Excel пока не загрузился. Обновите страницу и повторите.');
+    return;
+  }
+  const clientFilter = document.getElementById('invClientFilter').value;
+  const cellFilter = document.getElementById('invCellFilter').value;
+  const warehouseFilter = hasFullWarehouseAccess()
+    ? document.getElementById('invWarehouseFilter').value : myWarehouseId();
+  const q = (document.getElementById('invSearch').value || '').toLowerCase();
+  const duplicates = invDuplicatesOnly
+    ? findInventoryDuplicateGroups(inventory.filter(i=>(!warehouseFilter || (i.warehouseId||'MAIN')===warehouseFilter) && (!clientFilter || i.client===clientFilter)))
+    : new Map();
+  const rows = filteredInventoryRows(q, clientFilter, cellFilter, warehouseFilter, false, duplicates);
+  if(!rows.length){ toast('Нет остатков для выгрузки по выбранным фильтрам'); return; }
+  try{
+    const reserveMap = buildReserveMap();
+    const num = value => Number(value)||0;
+    const str = value => String(value??'');
+    const data = [['Клиент','Артикул','Товар','Размер','Цвет','Штрихкод','Склад','Ячейка','Тип товара','Фактический остаток, шт','Карантин, шт','Без карантина, шт','В резерве WB, шт','В резерве Ozon, шт','Доступно к сборке, шт']];
+    for(const i of rows){
+      const virtual = i.isKit && i.kitMode!=='assembled';
+      const brak = (i.warehouseId||'MAIN')==='BRAK';
+      const key = itemKey(i);
+      data.push([
+        str(i.client),str(i.sku),str(i.name),str(i.size),str(i.color),str(i.barcode),
+        str(warehouseName(i.warehouseId||'MAIN')),str(i.cell),
+        virtual?'Виртуальный набор':i.isKit?'Собранный набор':'Товар',
+        virtual?0:num(i.qty)+num(i.heldQty),virtual?0:num(i.heldQty),virtual?0:num(i.qty),
+        brak?0:num(reserveMap.wb.get(key)),brak?0:num(reserveMap.oz.get(key)),
+        brak?0:availableInventoryRow(i,reserveMap)
+      ]);
+    }
+    const sheet = XLSX.utils.aoa_to_sheet(data);
+    sheet['!cols'] = [26,22,44,15,14,22,23,12,23,24,17,22,22,23,25].map(wch=>({wch}));
+    sheet['!autofilter'] = {ref:sheet['!ref']};
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book,sheet,'Остатки');
+    const date = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(new Date());
+    const client = (clientFilter||'Все клиенты').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,100);
+    XLSX.writeFile(book,'Остатки — '+client+' — '+date+'.xlsx');
+    toast('Excel сформирован: '+rows.length+' поз.');
+  }catch(error){
+    console.error('Inventory Excel export',error);
+    toast('Не удалось сформировать Excel. Повторите выгрузку.');
+  }
+}
+
 function renderInventory(){
   const q = (document.getElementById('invSearch').value || '').toLowerCase();
   const pageSizeSelect = document.getElementById('invPageSize');
@@ -231,6 +299,8 @@ function renderInventory(){
     : myWarehouseId();
   const body = document.getElementById('invBody');
   const readOnly = !!clientViewMode;
+  const exportBtn = document.getElementById('invExportExcel');
+  if(exportBtn) exportBtn.style.display = readOnly || !hasPermission('inventory') ? 'none' : '';
 
   const clientNames = [...new Set(inventory.map(i=>i.client).filter(Boolean))].sort();
   const filterSelect = document.getElementById('invClientFilter');
@@ -258,21 +328,7 @@ function renderInventory(){
   }
 
   const duplicateMatches = readOnly ? new Map() : findInventoryDuplicateGroups(inventory.filter(i=>(!warehouseFilter || (i.warehouseId||'MAIN')===warehouseFilter) && (!clientFilter || i.client===clientFilter)));
-  const rows = inventory.filter(i =>
-    (!invDuplicatesOnly || readOnly || duplicateMatches.has(itemKey(i))) &&
-    (i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q) || (i.barcode||'').toLowerCase().includes(q)) &&
-    (readOnly ? i.client === clientViewMode.name : (!clientFilter || i.client === clientFilter)) &&
-    (!cellFilter || String(i.cell)===cellFilter) &&
-    (!warehouseFilter || (i.warehouseId||'MAIN')===warehouseFilter)
-  ).sort((a,b)=>{
-    if(a.sku !== b.sku) return a.sku < b.sku ? -1 : 1;
-    return (a.size||'').localeCompare(b.size||'');
-  }).sort((a,b)=>{
-    if(!a.cell && !b.cell) return 0;
-    if(!a.cell) return 1;
-    if(!b.cell) return -1;
-    return a.cell - b.cell;
-  });
+  const rows = filteredInventoryRows(q, clientFilter, cellFilter, warehouseFilter, readOnly, duplicateMatches);
 
   const totalItems = rows.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / invPageSize));
